@@ -1,0 +1,111 @@
+{
+  "project": "AI Group Action",
+  "version": "1.0.0",
+  "niche": {
+    "code": "ban_ghe_decor_cay_canh",
+    "label": "Bàn ghế, Đồ Decor & Cây cảnh trang trí",
+    "target_audience": "Người trẻ 22-38 tuổi, dân văn phòng, chủ căn hộ/phòng trọ muốn tối ưu góc làm việc và không gian sống gọn đẹp, chi phí hợp lý.",
+    "core_pillars": [
+      "Cải tạo góc nhỏ & Bàn làm việc (Before - After)",
+      "Mẹo chọn kích thước, chất liệu bàn ghế tránh mua hớ",
+      "Cách chọn và chăm cây cảnh trong phòng thiếu sáng / máy lạnh",
+      "Review đồ decor thực tế từ nỗi đau khách mua hàng"
+    ]
+  },
+  "growth_stages": {
+    "stage_1": {
+      "label": "Khởi động & Kéo tệp chuẩn",
+      "min_followers": 0,
+      "max_followers": 1999,
+      "ratio_follow_pct": 80,
+      "ratio_affiliate_pct": 20,
+      "posts_per_day": 1,
+      "affiliate_unlock_policy": "ONLY_WHEN_ASKED",
+      "min_hours_before_auto_comment": null,
+      "min_views_before_auto_comment": null
+    },
+    "stage_2": {
+      "label": "Tăng tốc & Bắt đầu chuyển đổi",
+      "min_followers": 2000,
+      "max_followers": 9999,
+      "ratio_follow_pct": 70,
+      "ratio_affiliate_pct": 30,
+      "posts_per_day": 2,
+      "affiliate_unlock_policy": "ASKED_OR_THRESHOLD",
+      "min_hours_before_auto_comment": 2,
+      "min_views_before_auto_comment": 1000
+    },
+    "stage_3": {
+      "label": "Tối ưu song song Doanh thu nội dung & Affiliate",
+      "min_followers": 10000,
+      "max_followers": 9999999,
+      "ratio_follow_pct": 60,
+      "ratio_affiliate_pct": 40,
+      "posts_per_day": 2,
+      "affiliate_unlock_policy": "ASKED_OR_THRESHOLD",
+      "min_hours_before_auto_comment": 2,
+      "min_views_before_auto_comment": 500
+    }
+  },
+  "brand_kit": {
+    "aesthetic": "Minimalist / Japandi / Warm Cozy",
+    "aspect_ratio": "9:16",
+    "render_resolution": {
+      "standard": { "width": 1080, "height": 1920, "fps": 30 },
+      "high_2k": { "width": 1440, "height": 2560, "fps": 30 }
+    },
+    "colors": {
+      "bg_box_primary": "#F8F5F0",
+      "bg_box_accent": "#2F4F4F",
+      "text_primary": "#1F2421",
+      "text_on_accent": "#F8F5F0",
+      "highlight_warm": "#D4A373"
+    },
+    "typography": {
+      "font_family": "Be Vietnam Pro Bold",
+      "fallback_font": "DejaVu Sans Bold",
+      "hook_font_size_1080p": 64,
+      "subtitle_font_size_1080p": 48,
+      "max_words_per_caption_line": 6
+    },
+    "reels_safe_zone_pct": {
+      "top_margin_pct": 14,
+      "bottom_margin_pct": 28,
+      "left_margin_pct": 6,
+      "right_margin_pct": 18
+    },
+    "audio": {
+      "primary_tts_engine": "edge-tts",
+      "primary_voice_vi": "vi-VN-HoaiMyNeural",
+      "fallback_voice_vi": "vi-VN-NamMinhNeural",
+      "speech_rate": "+6%",
+      "max_words_per_sentence": 10,
+      "bgm_volume_db_under_voice": -20,
+      "bgm_moods": ["lofi_warm_acoustic", "minimal_piano_cozy", "soft_ambient_nature"]
+    },
+    "visual_anti_unoriginal": {
+      "max_static_clip_sec": 2.5,
+      "subtle_zoom_range": [1.0, 1.07],
+      "color_grade_preset": "warm_cozy_soft",
+      "strip_metadata": true,
+      "require_voiceover": true
+    }
+  },
+  "operations_guardrails": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "golden_hours_vn": ["11:45", "20:30"],
+    "buffer_stock_min_briefs": 15,
+    "max_playbook_active_rules": 20,
+    "max_veto_revisions_before_escalate": 3,
+    "viral_spike_alert_views_12h": 50000,
+    "shadowban_alert_consecutive_zero_reach": 3,
+    "max_auto_replies_per_hour": 25,
+    "red_light_actions_forbidden": [
+      "DELETE_PAGE",
+      "SUBMIT_POLICY_APPEAL",
+      "CHANGE_ADMIN_ROLES",
+      "MODIFY_AD_BUDGET",
+      "CHANGE_CREDENTIALS_OR_PAYOUT"
+    ]
+  }
+}
