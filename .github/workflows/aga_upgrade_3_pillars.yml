@@ -20,6 +20,7 @@ jobs:
           import pathlib
           import py_compile
           import re
+          import shutil
           import textwrap
 
           # =====================================================================
@@ -248,9 +249,13 @@ jobs:
                   try:
                       import importlib.util as _iu
                       if _iu.find_spec("piper") is None:
-                          with _STATE_LOCK:
-                              _PIPER_OPEN = True
-                          return False, ""
+                          # Tu dong cai nhanh piper-tts chi khi Tang 1 Gemini TTS bi het luot
+                          subprocess.run([sys.executable, "-m", "pip", "install", "-q", "piper-tts"], capture_output=True, timeout=60)
+                          piper_bin = shutil.which("piper")
+                          if not piper_bin and _iu.find_spec("piper") is None:
+                              with _STATE_LOCK:
+                                  _PIPER_OPEN = True
+                              return False, ""
                   except Exception:
                       with _STATE_LOCK:
                           _PIPER_OPEN = True
@@ -468,7 +473,7 @@ jobs:
           prompt_file.write_text(json.dumps(pdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           print(f"[OK] Da nang cap Prompt chat luong cao cho 4 AI trong {prompt_file}.")
 
-          # Khoa cung nguong score >= 8.5 chi cho AI 3 Critic (khong anh huong AI 4) trong scripts/aga_brain.py
+          # Khoa cung nguong score >= 8.5 chi cho AI 3 Critic trong scripts/aga_brain.py
           p_brain = pathlib.Path("scripts/aga_brain.py")
           if p_brain.exists():
               bt = p_brain.read_text(encoding="utf-8")
@@ -523,23 +528,16 @@ jobs:
                   else:
                       print("[INFO] Khong tim thay diem chen bo loc anh tinh tu dong trong aga_editor.py (Prompt AI 2 van uu tien video dong).")
 
-          # =====================================================================
-          # BO SUNG piper-tts VAO WORKFLOW DAILY PIPELINE DE SAN TANG 2 OFFLINE
-          # =====================================================================
-          wf_daily = pathlib.Path(".github/workflows/aga_daily_pipeline.yml")
-          if wf_daily.exists():
-              wt = wf_daily.read_text(encoding="utf-8")
-              if "piper-tts" not in wt and "edge-tts" in wt:
-                  wt = wt.replace("edge-tts", "edge-tts piper-tts", 1)
-                  wf_daily.write_text(wt, encoding="utf-8")
-                  print("[OK] Da bo sung piper-tts vao .github/workflows/aga_daily_pipeline.yml.")
+          # Don sach __pycache__ truoc khi git add
+          for cache_dir in pathlib.Path("scripts").rglob("__pycache__"):
+              shutil.rmtree(cache_dir, ignore_errors=True)
           EOF
 
       - name: Commit & Push 3 Pillars Upgrade
         run: |
           git config user.name "AGA AutoFix"
           git config user.email "actions@github.com"
-          git add scripts config .github/workflows/aga_daily_pipeline.yml
+          git add scripts config
           if git diff --cached --quiet; then
             echo "Khong co thay doi moi."
           else
