@@ -194,7 +194,7 @@ class WorkerClient:
         try:
             with img_path.open("rb") as f:
                 resp = requests.post(
-                    f"[https://api.telegram.org/bot](https://api.telegram.org/bot){self.tg_token}/sendPhoto",
+                    f"https://api.telegram.org/bot{self.tg_token}/sendPhoto",
                     data={"chat_id": self.tg_chat_id, "caption": caption[:1000]},
                     files={"photo": f},
                     timeout=30,
@@ -229,7 +229,7 @@ class GeminiVisionClient:
                 idx = (self.cursor + offset) % len(self.keys)
                 api_key = self.keys[idx]
                 endpoint = (
-                    f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 )
                 body = {
                     "contents": [{"role": "user", "parts": parts}],
@@ -342,11 +342,11 @@ class AI5LocalAgent:
         with sync_playwright() as p:
             ctx = self._launch_context(p)
             page1 = ctx.pages[0] if ctx.pages else ctx.new_page()
-            page1.goto("[https://shopee.vn/buyer/login](https://shopee.vn/buyer/login)", wait_until="domcontentloaded")
+            page1.goto("https://shopee.vn/buyer/login", wait_until="domcontentloaded")
             page2 = ctx.new_page()
-            page2.goto("[https://affiliate.shopee.vn/](https://affiliate.shopee.vn/)", wait_until="domcontentloaded")
+            page2.goto("https://affiliate.shopee.vn/", wait_until="domcontentloaded")
             page3 = ctx.new_page()
-            page3.goto("[https://www.facebook.com/](https://www.facebook.com/)", wait_until="domcontentloaded")
+            page3.goto("https://www.facebook.com/", wait_until="domcontentloaded")
             input("\n>>> Sau khi đăng nhập xong cả 3 trang, nhấn phím ENTER tại đây để lưu và thoát...")
             ctx.close()
         print("[OK] Đã lưu phiên đăng nhập an toàn trong ai5_browser_profile!")
@@ -360,8 +360,8 @@ class AI5LocalAgent:
         page = ctx.new_page()
         try:
             urls_to_try = [
-                f"[https://www.facebook.com/profile_status/?id=](https://www.facebook.com/profile_status/?id=){target_page_id}",
-                "[https://www.facebook.com/professional_dashboard/page_recommendation/](https://www.facebook.com/professional_dashboard/page_recommendation/)",
+                f"https://www.facebook.com/profile_status/?id={target_page_id}",
+                "https://www.facebook.com/professional_dashboard/page_recommendation/",
             ]
             shot_path = None
             page_text = ""
@@ -426,7 +426,7 @@ class AI5LocalAgent:
             return ""
         page = ctx.new_page()
         try:
-            self._safe_goto(page, "[https://affiliate.shopee.vn/offer/custom_link](https://affiliate.shopee.vn/offer/custom_link)")
+            self._safe_goto(page, "https://affiliate.shopee.vn/offer/custom_link")
             if detect_blocker(page) or "login" in page.url.lower():
                 print("  [WARN] Chưa đăng nhập Shopee Affiliate -> tạm giữ link Shopee gốc.")
                 return shopee_url
@@ -571,7 +571,7 @@ class AI5LocalAgent:
             for kw, cat in queries:
                 if len(collected) >= target_count:
                     break
-                search_url = f"[https://shopee.vn/search?keyword=](https://shopee.vn/search?keyword=){quote_plus(kw)}&sortBy=sales"
+                search_url = f"https://shopee.vn/search?keyword={quote_plus(kw)}&sortBy=sales"
                 print(f"  [AI 5 SHOPEE] Quét từ khóa: '{kw}' ({cat})")
                 self._safe_goto(search_page, search_url)
 
@@ -662,7 +662,7 @@ class AI5LocalAgent:
             tmp_file.close()
             tmp_img = Path(tmp_file.name)
 
-            self._safe_goto(page, "[https://www.google.com/?hl=vi](https://www.google.com/?hl=vi)")
+            self._safe_goto(page, "https://www.google.com/?hl=vi")
             lens_btn = page.locator("[aria-label*='Tìm kiếm bằng hình ảnh'], [aria-label*='Search by image']").first
             if lens_btn.count() > 0:
                 lens_btn.click()
@@ -671,7 +671,7 @@ class AI5LocalAgent:
                 file_input.set_input_files(str(tmp_img))
                 human_sleep(4.5, 6.5)
             else:
-                self._safe_goto(page, f"[https://lens.google.com/uploadbyurl?url=](https://lens.google.com/uploadbyurl?url=){quote_plus(image_url)}")
+                self._safe_goto(page, f"https://lens.google.com/uploadbyurl?url={quote_plus(image_url)}")
                 human_sleep(4.0, 6.0)
 
             shopee_links = page.evaluate(
