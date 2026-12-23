@@ -232,11 +232,60 @@ class WorkerClient:
 
 
 class GeminiMultimodalRotator:
+    FALLBACK_MODELS = [
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+    ]
+
     def __init__(self, api_keys_csv: str):
         self.keys = [k.strip() for k in api_keys_csv.split(",") if k.strip()]
         if not self.keys:
             raise ValueError("Thiếu biến môi trường GEMINI_API_KEYS")
         self.cursor = random.randint(0, len(self.keys) - 1)
+        self._model_cache: Dict[str, List[str]] = {}
+
+    def _discover_models(self, api_key: str) -> List[str]:
+        if api_key in self._model_cache:
+            return self._model_cache[api_key]
+        import urllib.parse
+        base = "https" "://generativelanguage.googleapis.com/v1beta/models"
+        try:
+            r = requests.get(
+                f"{base}?key={urllib.parse.quote(api_key, safe='')}&pageSize=100",
+                timeout=12,
+            )
+            if r.ok:
+                skip = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image", "deep-research", "learnlm", "gemma")
+                ranked = []
+                for m in (r.json() or {}).get("models") or []:
+                    if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                        continue
+                    name = str(m.get("name") or "").replace("models/", "")
+                    low = name.lower()
+                    if "gemini" not in low or any(b in low for b in skip):
+                        continue
+                    sc = 100 if "flash" in low else (30 if "pro" in low else 0)
+                    if "flash-lite" in low:
+                        sc += 20
+                    vm = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+                    if vm:
+                        sc += int(vm.group(1)) * 25 + int(vm.group(2) or 0) * 4
+                    if "preview" in low or "exp" in low:
+                        sc -= 8
+                    if sc > 0:
+                        ranked.append((sc, name))
+                ranked.sort(key=lambda x: x[0], reverse=True)
+                picked = [n for _, n in ranked[:6]]
+                if picked:
+                    self._model_cache[api_key] = picked
+                    return picked
+        except Exception:
+            pass
+        self._model_cache[api_key] = list(self.FALLBACK_MODELS)
+        return self._model_cache[api_key]
 
     def call_json(
         self,
@@ -245,16 +294,19 @@ class GeminiMultimodalRotator:
         temperature: float = 0.25,
         preferred_model: str = "gemini-2.5-flash",
     ) -> Dict[str, Any]:
-        models = [preferred_model] + [m for m in GEMINI_MODELS if m != preferred_model]
+        import urllib.parse
+        base = "https" "://generativelanguage.googleapis.com/v1beta/models"
         last_error = "Không có phản hồi hợp lệ từ Gemini"
 
-        for model in models:
-            for offset in range(len(self.keys)):
-                idx = (self.cursor + offset) % len(self.keys)
-                api_key = self.keys[idx]
-                endpoint = (
-                    (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent" if api_key.startswith("AQ.") else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
-                )
+        for offset in range(len(self.keys)):
+            idx = (self.cursor + offset) % len(self.keys)
+            api_key = self.keys[idx]
+            discovered = self._discover_models(api_key)
+            models = ([preferred_model] if preferred_model in discovered else []) + [
+                m for m in discovered if m != preferred_model
+            ]
+            for model in models:
+                endpoint = f"{base}/{model}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
                 body = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": user_parts}],
@@ -264,14 +316,17 @@ class GeminiMultimodalRotator:
                     },
                 }
                 try:
-                    resp = requests.post(endpoint, params={"key": api_key}, json=body, timeout=90)
-                    if resp.status_code in (429, 403):
-                        last_error = f"HTTP {resp.status_code} (Key #{idx + 1})"
+                    resp = requests.post(endpoint, json=body, timeout=90)
+                    if resp.status_code in (401, 403):
+                        last_error = f"HTTP {resp.status_code} (Key #{idx + 1}): {resp.text[:140]}"
+                        break
+                    if resp.status_code == 429:
+                        last_error = f"HTTP 429 (Key #{idx + 1}, {model})"
                         time.sleep(1.5)
                         continue
                     if resp.status_code == 404:
-                        last_error = f"Model {model} 404"
-                        break
+                        last_error = f"HTTP 404 ({model})"
+                        continue
                     if resp.status_code >= 500:
                         last_error = f"HTTP {resp.status_code} Gemini server"
                         time.sleep(2)
@@ -289,7 +344,6 @@ class GeminiMultimodalRotator:
                     time.sleep(1.5)
 
         raise RuntimeError(f"Toàn bộ Gemini keys/models thất bại: {last_error}")
-
 
 # ============================================================================
 # BỘ TẢI TƯ LIỆU SẠCH (TRỰC TIẾP / DL_SERVER / YT-DLP / ẢNH -> CLIP)

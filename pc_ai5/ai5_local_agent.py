@@ -211,41 +211,81 @@ class WorkerClient:
 # ============================================================================
 
 class GeminiVisionClient:
+    FALLBACK_MODELS = [
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+    ]
+
     def __init__(self, api_keys_csv: str):
         self.keys = [k.strip() for k in api_keys_csv.split(",") if k.strip()]
         self.cursor = random.randint(0, max(0, len(self.keys) - 1)) if self.keys else 0
+        self._model_cache: Dict[str, List[str]] = {}
+
+    def _discover_models(self, api_key: str) -> List[str]:
+        if api_key in self._model_cache:
+            return self._model_cache[api_key]
+        import urllib.parse
+        base = "https" "://generativelanguage.googleapis.com/v1beta/models"
+        try:
+            r = requests.get(f"{base}?key={urllib.parse.quote(api_key, safe='')}&pageSize=100", timeout=12)
+            if r.ok:
+                skip = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image", "deep-research", "learnlm", "gemma")
+                ranked = []
+                for m in (r.json() or {}).get("models") or []:
+                    if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                        continue
+                    name = str(m.get("name") or "").replace("models/", "")
+                    low = name.lower()
+                    if "gemini" not in low or any(b in low for b in skip):
+                        continue
+                    sc = 100 if "flash" in low else (30 if "pro" in low else 0)
+                    if "flash-lite" in low:
+                        sc += 20
+                    vm = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+                    if vm:
+                        sc += int(vm.group(1)) * 25 + int(vm.group(2) or 0) * 4
+                    if "preview" in low or "exp" in low:
+                        sc -= 8
+                    if sc > 0:
+                        ranked.append((sc, name))
+                ranked.sort(key=lambda x: x[0], reverse=True)
+                picked = [n for _, n in ranked[:6]]
+                if picked:
+                    self._model_cache[api_key] = picked
+                    return picked
+        except Exception:
+            pass
+        self._model_cache[api_key] = list(self.FALLBACK_MODELS)
+        return self._model_cache[api_key]
 
     def analyze_image_json(self, img_path: Path, prompt: str, extra_text: str = "") -> Dict[str, Any]:
+        import urllib.parse
         if not self.keys or not img_path.exists():
             return {}
+        base = "https" "://generativelanguage.googleapis.com/v1beta/models"
         b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
         parts: List[Dict[str, Any]] = [{"text": prompt}]
         if extra_text:
             parts.append({"text": f"Dữ liệu chữ phụ trợ trên trang:\n{extra_text[:4000]}"})
         parts.append({"inlineData": {"mimeType": "image/jpeg", "data": b64}})
 
-        for model in GEMINI_MODELS:
-            for offset in range(len(self.keys)):
-                idx = (self.cursor + offset) % len(self.keys)
-                api_key = self.keys[idx]
-                endpoint = (
-                    (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent" if api_key.startswith("AQ.") else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
-                )
+        for offset in range(len(self.keys)):
+            idx = (self.cursor + offset) % len(self.keys)
+            api_key = self.keys[idx]
+            for model in self._discover_models(api_key):
+                endpoint = f"{base}/{model}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
                 body = {
                     "contents": [{"role": "user", "parts": parts}],
-                    "generationConfig": {
-                        "temperature": 0.15,
-                        "responseMimeType": "application/json",
-                    },
+                    "generationConfig": {"temperature": 0.15, "responseMimeType": "application/json"},
                 }
                 try:
-                    resp = requests.post(endpoint, params={"key": api_key}, json=body, timeout=60)
-                    if resp.status_code in (429, 403):
-                        time.sleep(1.5)
-                        continue
-                    if resp.status_code == 404:
+                    resp = requests.post(endpoint, json=body, timeout=60)
+                    if resp.status_code in (401, 403):
                         break
-                    if not resp.ok:
+                    if resp.status_code in (404, 429) or not resp.ok:
                         continue
                     text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
                     parsed = safe_json_loads(text)
@@ -255,7 +295,6 @@ class GeminiVisionClient:
                 except Exception:
                     continue
         return {}
-
 
 # ============================================================================
 # HÀM BẢO VỆ AN TOÀN ĐÈN ĐỎ & PHÁT HIỆN CAPTCHA / CHECKPOINT

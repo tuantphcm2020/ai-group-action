@@ -164,44 +164,83 @@ def check_worker_and_d1(report: SmokeReport, worker_url: str, auth_secret: str, 
 # ============================================================================
 
 def check_gemini_keys(report: SmokeReport, keys_csv: str) -> Tuple[str, str]:
+    import urllib.parse
     keys = [k.strip() for k in keys_csv.split(",") if k.strip()]
     if not keys:
         report.add("Gemini API Keys", "FAIL", "Thiếu biến môi trường GEMINI_API_KEYS.")
         return "", ""
 
+    base = "https" "://generativelanguage.googleapis.com/v1beta/models"
+    fallback_models = [
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3-flash-preview",
+    ]
     working_key = ""
     working_model = ""
     ok_count = 0
-    gcp_key_detected = 0
 
     for idx, key in enumerate(keys, start=1):
-        if key.startswith("AQ."):
-            gcp_key_detected += 1
+        qkey = urllib.parse.quote(key, safe="")
+        models_to_try = list(fallback_models)
+        disc_note = ""
+        try:
+            rd = requests.get(f"{base}?key={qkey}&pageSize=100", timeout=15)
+            if rd.ok:
+                skip = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image", "deep-research", "learnlm", "gemma")
+                ranked = []
+                for m in (rd.json() or {}).get("models") or []:
+                    if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                        continue
+                    name = str(m.get("name") or "").replace("models/", "")
+                    low = name.lower()
+                    if "gemini" not in low or any(b in low for b in skip):
+                        continue
+                    sc = 100 if "flash" in low else (30 if "pro" in low else 0)
+                    if "flash-lite" in low:
+                        sc += 20
+                    vm = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+                    if vm:
+                        sc += int(vm.group(1)) * 25 + int(vm.group(2) or 0) * 4
+                    if "preview" in low or "exp" in low:
+                        sc -= 8
+                    if sc > 0:
+                        ranked.append((sc, name))
+                ranked.sort(key=lambda x: x[0], reverse=True)
+                picked = [n for _, n in ranked[:6]]
+                if picked:
+                    models_to_try = picked
+                    disc_note = f"dò được {picked[:3]}"
+            else:
+                disc_note = f"list-models HTTP {rd.status_code}: {rd.text[:140]}"
+        except Exception as exc:
+            disc_note = f"list-models lỗi: {exc}"
+
         key_ok = False
-        last_err = ""
-        for model in GEMINI_TEST_MODELS:
+        used_m = ""
+        last_err = disc_note
+        for model in models_to_try:
             try:
                 resp = requests.post(
-                    (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent" if key.startswith("AQ.") else (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent" if api_key.startswith("AQ.") else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")),
-                    params={"key": key},
+                    f"{base}/{model}:generateContent?key={qkey}",
                     json={
                         "contents": [{"role": "user", "parts": [{"text": 'Trả về JSON duy nhất: {"ok":true}'}]}],
                         "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
                     },
                     timeout=25,
                 )
-                if resp.status_code == 404:
-                    last_err = f"HTTP 404 ({model}): {resp.text[:140]}"
-                    continue
                 if resp.ok:
                     txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
                     if isinstance(safe_json_loads(txt), dict):
                         key_ok = True
+                        used_m = model
                         if not working_key:
                             working_key = key
                             working_model = model
                         break
-                last_err = f"HTTP {resp.status_code}: {resp.text[:120]}"
+                last_err = f"HTTP {resp.status_code} ({model}): {resp.text[:160]}"
                 if resp.status_code in (400, 401, 403):
                     break
             except Exception as exc:
@@ -209,20 +248,18 @@ def check_gemini_keys(report: SmokeReport, keys_csv: str) -> Tuple[str, str]:
 
         if key_ok:
             ok_count += 1
-            print(f"    -> Gemini Key #{idx} ({key[:8]}...): OK ({working_model})")
+            print(f"    -> Gemini Key #{idx} ({key[:8]}...): OK ({used_m} | {disc_note})")
         else:
             print(f"    -> Gemini Key #{idx} ({key[:8]}...): LỖI ({last_err})")
 
     if ok_count == 0:
-        hint = " (Phát hiện khóa GCP đầu AQ. — hãy đổi sang khóa miễn phí đầu AIzaSy tại [aistudio.google.com/apikey](https://aistudio.google.com/apikey))" if gcp_key_detected else ""
-        report.add("Gemini API Keys", "FAIL", f"0/{len(keys)} key hoạt động{hint}.")
+        report.add("Gemini API Keys", "FAIL", f"0/{len(keys)} key hoạt động trên generativelanguage.googleapis.com (xem chi tiết từng key ở log trên).")
     elif ok_count < len(keys):
-        report.add("Gemini API Keys", "WARN", f"{ok_count}/{len(keys)} key hoạt động tốt (có {len(keys) - ok_count} key lỗi/hết quota).")
+        report.add("Gemini API Keys", "WARN", f"{ok_count}/{len(keys)} key hoạt động tốt (model: {working_model}).")
     else:
         report.add("Gemini API Keys", "PASS", f"Cả {ok_count}/{len(keys)} key đều hoạt động tốt (model: {working_model}).")
 
     return working_key, working_model
-
 
 # ============================================================================
 # 4. KIỂM TRA META PAGE ACCESS TOKEN & QUYỀN REELS
