@@ -358,21 +358,69 @@ jobs:
           python3 -W error -m py_compile scripts/aga_tts_v2.py
           echo "[OK] 1/4 scripts/aga_tts_v2.py hop le 100%."
 
-      - name: Patch aga_brain.py, aga_editor.py, and config/aga_prompts_4ai.json
+      - name: Patch aga_brain.py, aga_editor.py, and config/aga_prompts_4ai.json (AST-safe)
         run: |
           python3 -W error - << 'EOF_PATCH'
           import ast
           import json
           import pathlib
           import py_compile
-          import re
           import shutil
           import textwrap
+          from typing import Optional, Tuple
 
           def indent_block(raw_text: str, spaces: int) -> str:
               dedented = textwrap.dedent(raw_text.lstrip("\n")).rstrip("\n")
               prefix = " " * spaces
               return "\n".join((prefix + line if line.strip() else "") for line in dedented.splitlines())
+
+          def replace_ast_def(
+              source: str,
+              class_name: Optional[str],
+              func_name: str,
+              new_code: str,
+              also_remove: Tuple[str, ...] = (),
+          ) -> str:
+              lines = source.splitlines(keepends=True)
+              tree = ast.parse(source)
+              container = tree.body
+              if class_name is not None:
+                  cls_node = next(
+                      (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name),
+                      None,
+                  )
+                  assert cls_node is not None, f"Khong tim thay class {class_name}"
+                  container = cls_node.body
+
+              def node_span(node: ast.AST) -> Tuple[int, int]:
+                  start_line = node.lineno
+                  decs = getattr(node, "decorator_list", None) or []
+                  if decs:
+                      start_line = min(d.lineno for d in decs)
+                  return start_line - 1, node.end_lineno
+
+              target_node = next(
+                  (n for n in container if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == func_name),
+                  None,
+              )
+              assert target_node is not None, f"Khong tim thay ham {(class_name + '.') if class_name else ''}{func_name}"
+
+              edits = []
+              for rem_name in also_remove:
+                  rem_node = next(
+                      (n for n in container if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == rem_name),
+                      None,
+                  )
+                  if rem_node is not None:
+                      s, e = node_span(rem_node)
+                      edits.append((s, e, ""))
+
+              ts, te = node_span(target_node)
+              edits.append((ts, te, new_code.rstrip("\n") + "\n"))
+              edits.sort(key=lambda x: x[0], reverse=True)
+              for s, e, rep in edits:
+                  lines[s:e] = [rep] if rep else []
+              return "".join(lines)
 
           # =====================================================================
           # 2. NANG CAP scripts/aga_brain.py
@@ -434,13 +482,7 @@ jobs:
                       return items_any[0]
                   return None
           ''', 4)
-          bt, nb_sel = re.subn(
-              r"    def _select_brief\(self, desired_type: str\) -> Optional\[Dict\[str, Any\]\]:[\s\S]*?(?=\n    def _produce_one_script_with_critic\()",
-              lambda _: new_select_brief + "\n",
-              bt,
-              count=1,
-          )
-          assert nb_sel == 1, "Khong tim thay _select_brief trong aga_brain.py"
+          bt = replace_ast_def(bt, "AGABrain", "_select_brief", new_select_brief)
 
           old_crit = indent_block(r'''
               c_decision = str(critic_data.get("decision") or "REVISE").upper()
@@ -472,7 +514,7 @@ jobs:
           print("[OK] 2/4 Da nang cap va kiem tra scripts/aga_brain.py.")
 
           # =====================================================================
-          # 3. NANG CAP scripts/aga_editor.py
+          # 3. NANG CAP scripts/aga_editor.py (100% AST-SAFE, KHONG DUNG REGEX)
           # =====================================================================
           p_ed = pathlib.Path("scripts/aga_editor.py")
           et = p_ed.read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -570,13 +612,7 @@ jobs:
 
                   return clips
           ''', 4)
-          et, ne1 = re.subn(
-              r"    (?:@staticmethod\n    def _is_likely_image_url[\s\S]*?)?    def fetch_clips\([\s\S]*?(?=\n\n# =+\n# TỔNG HỢP GIỌNG ĐỌC)",
-              lambda _: new_fetch_clips,
-              et,
-              count=1,
-          )
-          assert ne1 == 1, "Khong tim thay fetch_clips trong aga_editor.py"
+          et = replace_ast_def(et, "MediaDownloader", "fetch_clips", new_fetch_clips, also_remove=("_is_likely_image_url",))
 
           new_text_card = indent_block(r'''
               def create_bottom_gradient_png(out_png: Path, width: int, height: int, max_alpha: int = 175) -> Path:
@@ -675,15 +711,9 @@ jobs:
                   img.save(out_png)
                   return out_png
           ''', 0)
-          et, ne2 = re.subn(
-              r"(?:def create_bottom_gradient_png\([\s\S]*?)?def create_text_card_png\([\s\S]*?(?=\n\n# =+\n# XƯỞNG DỰNG VIDEO AI 2)",
-              lambda _: new_text_card,
-              et,
-              count=1,
-          )
-          assert ne2 == 1, "Khong tim thay create_text_card_png trong aga_editor.py"
+          et = replace_ast_def(et, None, "create_text_card_png", new_text_card, also_remove=("create_bottom_gradient_png",))
 
-          new_tag_and_norm = indent_block(r'''
+          new_broll_and_tag = indent_block(r'''
               def _fetch_niche_broll_clips(
                   self,
                   job: Dict[str, Any],
@@ -837,7 +867,10 @@ jobs:
                       print(f"  [VISION • {clip_role}] Đã gắn thẻ {len(segments)} cảnh cho {clip_id}.")
 
                   return tagged_all
+          ''', 4)
+          et = replace_ast_def(et, "AGAEditor", "_tag_clips_with_vision", new_broll_and_tag, also_remove=("_fetch_niche_broll_clips",))
 
+          new_norm = indent_block(r'''
               def _normalize_edit_spec(
                   self,
                   edit_spec: Dict[str, Any],
@@ -1002,13 +1035,7 @@ jobs:
                       "subtitle_blocks": valid_subs,
                   }
           ''', 4)
-          et, ne3 = re.subn(
-              r"    (?:def _fetch_niche_broll_clips\([\s\S]*?)?    def _tag_clips_with_vision\([\s\S]*?(?=\n    def _pick_bgm_file\()",
-              lambda _: new_tag_and_norm + "\n",
-              et,
-              count=1,
-          )
-          assert ne3 == 1, "Khong tim thay _tag_clips_with_vision/_normalize_edit_spec trong aga_editor.py"
+          et = replace_ast_def(et, "AGAEditor", "_normalize_edit_spec", new_norm)
 
           new_render = indent_block(r'''
               def _render_ffmpeg(
@@ -1182,37 +1209,184 @@ jobs:
                   ]
                   run_cmd(cmd, timeout=300)
           ''', 4)
-          et, ne4 = re.subn(
-              r"    def _render_ffmpeg\([\s\S]*?(?=\n    def _run_visual_qa\()",
-              lambda _: new_render + "\n",
-              et,
-              count=1,
-          )
-          assert ne4 == 1, "Khong tim thay _render_ffmpeg trong aga_editor.py"
+          et = replace_ast_def(et, "AGAEditor", "_render_ffmpeg", new_render)
 
-          new_media_block = indent_block(r'''
-              # 1. Tải kho tư liệu sản phẩm chính (HERO) + Mượn thêm B-Roll động cùng ngách từ kho D1
-              hero_clips = self.downloader.fetch_clips(raw_media, work_dir, width, height, prefix="hero", max_items=6, clip_role="HERO_PRODUCT")
-              broll_clips = self._fetch_niche_broll_clips(job, raw_media, work_dir, width, height, max_broll=4)
-              clips = hero_clips + broll_clips
+          new_process_job = indent_block(r'''
+              def process_job(self, job: Dict[str, Any], dry_run: bool = False) -> bool:
+                  job_id = int(job["id"])
+                  script_id = int(job["script_id"])
+                  title = job.get("title_internal") or f"Job #{job_id}"
+                  print(f"\n=== [AI 2 EDITOR] XỬ LÝ VIDEO JOB #{job_id}: {title} ===")
 
-              # PRO V3 FILTER: Chỉ loại ảnh tĩnh Shopee khi SP chính có >= 1 video thật và tổng video thật >= 10s
-              _hero_real = [c for c in hero_clips if not c.get("is_from_image", False)]
-              _real_clips = [c for c in clips if not c.get("is_from_image", False)]
-              _real_dur = sum(float(c.get("duration_sec") or 0.0) for c in _real_clips)
-              if len(_hero_real) >= 1 and len(_real_clips) >= 2 and _real_dur >= 10.0 and len(_real_clips) < len(clips):
-                  print(f"  [MEDIA FILTER V3] Đã đủ {_real_dur:.1f}s video động thật (có {len(_hero_real)} clip SP chính) -> loại bỏ {len(clips) - len(_real_clips)} ảnh tĩnh Shopee!")
-                  clips = _real_clips
-              if not clips:
-                  raise RuntimeError(f"Job #{job_id}: Không tải được clip/ảnh hợp lệ nào từ {len(raw_media)} link.")
-          ''', 12)
-          et, ne5 = re.subn(
-              r'            # 1\. Tải kho tư liệu[\s\S]*?raise RuntimeError\(f"Job #\{job_id\}: Không tải được clip/ảnh hợp lệ nào từ \{len\(raw_media\)\} link\."\)',
-              lambda _: new_media_block,
-              et,
-              count=1,
-          )
-          assert ne5 == 1, "Khong tim thay khoi tai media trong process_job cua aga_editor.py"
+                  if not dry_run:
+                      self.worker.patch(f"/api/video-jobs/{job_id}", {"status": "TAGGING"})
+
+                  script_data = safe_json_loads(job.get("script_json"), {})
+                  scenes = script_data.get("scenes") or []
+                  raw_media = safe_json_loads(job.get("raw_media_urls_json"), [])
+                  if not scenes:
+                      raise RuntimeError(f"Job #{job_id} không có mảng scenes trong script_json.")
+                  if not raw_media:
+                      self.worker.enqueue_ai5_task(
+                          "SCAN_SHOPEE_PRODUCTS",
+                          "AI2",
+                          2,
+                          {"brief_id": job.get("brief_id"), "reason": f"Job #{job_id} thiếu media nguồn"},
+                          dedupe=True,
+                      )
+                      raise RuntimeError(f"Job #{job_id} không có raw_media_urls_json để dựng.")
+
+                  width, height, _ = self._resolution()
+                  with tempfile.TemporaryDirectory(prefix=f"aga_job_{job_id}_") as tmp:
+                      work_dir = Path(tmp)
+
+                      # 1. Tải kho tư liệu sản phẩm chính (HERO) + Mượn thêm B-Roll động cùng ngách từ kho D1
+                      hero_clips = self.downloader.fetch_clips(raw_media, work_dir, width, height, prefix="hero", max_items=6, clip_role="HERO_PRODUCT")
+                      broll_clips = self._fetch_niche_broll_clips(job, raw_media, work_dir, width, height, max_broll=4)
+                      clips = hero_clips + broll_clips
+
+                      # PRO V3 FILTER: Chỉ loại ảnh tĩnh Shopee khi SP chính có >= 1 video thật và tổng video thật >= 10s
+                      _hero_real = [c for c in hero_clips if not c.get("is_from_image", False)]
+                      _real_clips = [c for c in clips if not c.get("is_from_image", False)]
+                      _real_dur = sum(float(c.get("duration_sec") or 0.0) for c in _real_clips)
+                      if len(_hero_real) >= 1 and len(_real_clips) >= 2 and _real_dur >= 10.0 and len(_real_clips) < len(clips):
+                          print(f"  [MEDIA FILTER V3] Đã đủ {_real_dur:.1f}s video động thật (có {len(_hero_real)} clip SP chính) -> loại bỏ {len(clips) - len(_real_clips)} ảnh tĩnh Shopee!")
+                          clips = _real_clips
+                      if not clips:
+                          raise RuntimeError(f"Job #{job_id}: Không tải được clip/ảnh hợp lệ nào từ {len(raw_media)} link.")
+
+                      # 2. Gemini Vision gắn thẻ cảnh
+                      scene_tags = self._tag_clips_with_vision(clips, work_dir)
+
+                      # 3. Tạo giọng đọc TTS v3 (Leda trẻ trung) kèm mốc giây
+                      voiceover_wav, tts_timestamps, total_dur = synthesize_scene_voiceover(
+                          scenes, self.seed["brand_kit"]["audio"], work_dir
+                      )
+                      avg_wps = round(
+                          sum(x["word_count"] for x in tts_timestamps) / max(total_dur, 0.1), 2
+                      )
+                      print(f"  [TTS] Xong giọng đọc: {total_dur:.2f}s | Tốc độ TB: {avg_wps} từ/giây")
+
+                      if not dry_run:
+                          self.worker.patch(
+                              f"/api/video-jobs/{job_id}",
+                              {
+                                  "status": "EDITING",
+                                  "scene_tags_json": scene_tags,
+                                  "tts_timestamps_json": tts_timestamps,
+                                  "duration_sec": total_dur,
+                              },
+                          )
+
+                      # 4. AI 2 lập bản vẽ dựng JSON
+                      playbook_ai2 = self.worker.get("/api/playbook", params={"target_ai": "AI2"}).get("data", [])
+                      sys_ai2, temp_ai2, model_ai2 = self._build_ai2_prompt()
+                      ai2_input = {
+                          "render_profile": self.render_profile,
+                          "brand_kit": self.seed["brand_kit"],
+                          "active_playbook_rules": [
+                              {"rule_code": r["rule_code"], "rule_text": r["rule_text"]} for r in playbook_ai2
+                          ],
+                          "script_summary": {
+                              "title_internal": title,
+                              "hook_type": script_data.get("hook_type"),
+                              "total_voiceover_duration_sec": total_dur,
+                              "avg_words_per_sec": avg_wps,
+                          },
+                          "tts_timestamps": tts_timestamps,
+                          "available_scene_tags": scene_tags,
+                      }
+                      raw_spec = self.gemini.call_json(
+                          sys_ai2,
+                          [{"text": json.dumps(ai2_input, ensure_ascii=False)}],
+                          temperature=temp_ai2,
+                          preferred_model=model_ai2,
+                      )
+
+                      if str(raw_spec.get("decision", "")).upper() == "VETO_BACK_TO_AI1":
+                          reason = raw_spec.get("veto_reason") or "AI 2 phủ quyết do lời thoại quá dài hoặc thiếu cảnh khớp."
+                          print(f"  [AI 2 VETO] {reason}")
+                          if not dry_run:
+                              self.worker.patch(
+                                  f"/api/video-jobs/{job_id}",
+                                  {"status": "FAILED", "error_message": f"AI2 Veto: {reason}"},
+                              )
+                              self.worker.patch(
+                                  f"/api/scripts/{script_id}",
+                                  {"status": "REJECTED_BY_VETO", "veto_reason": f"AI2 Veto: {reason}"},
+                              )
+                              self.worker.notify("URGENT", f"⚠️ AI 2 PHỦ QUYẾT JOB #{job_id} ({title})\n• Lý do: {reason}")
+                          return False
+
+                      clean_spec = self._normalize_edit_spec(raw_spec, clips, tts_timestamps, total_dur)
+                      print(
+                          f"  [AI 2 PLAN] {len(clean_spec['timeline_cuts'])} cuts | "
+                          f"{len(clean_spec['subtitle_blocks'])} phụ đề | BGM: {clean_spec['bgm_mood']}"
+                      )
+
+                      # 5. Xuất video MP4 chuẩn 9:16
+                      final_mp4 = self.output_dir / f"job_{job_id}.mp4"
+                      self._render_ffmpeg(clean_spec, clips, voiceover_wav, work_dir, final_mp4)
+                      final_info = ffprobe_media(final_mp4)
+                      print(
+                          f"  [RENDER] Xuất thành công {final_mp4.name} "
+                          f"({final_info['width']}x{final_info['height']}, {final_info['duration']:.2f}s, "
+                          f"{final_mp4.stat().st_size / (1024 * 1024):.2f} MB)"
+                      )
+
+                      # 6. Visual QA tự kiểm tra khung hình
+                      qa_status, qa_notes = self._run_visual_qa(final_mp4, work_dir)
+                      print(f"  [VISUAL QA] {qa_status}: {qa_notes}")
+
+                      meta_sidecar = self.output_dir / f"job_{job_id}.json"
+                      meta_sidecar.write_text(
+                          json.dumps(
+                              {
+                                  "job_id": job_id,
+                                  "script_id": script_id,
+                                  "brief_id": job.get("brief_id"),
+                                  "page_id": job.get("page_id") or self.page_id,
+                                  "video_path": str(final_mp4.resolve()),
+                                  "duration_sec": round(final_info["duration"], 2),
+                                  "title_internal": title,
+                                  "content_type": job.get("content_type") or "KEO_FOLLOW",
+                                  "caption_text": job.get("caption_text") or "",
+                                  "hashtags_text": job.get("hashtags_text") or "",
+                                  "seeding_comments": safe_json_loads(job.get("seeding_comments_json"), []),
+                                  "affiliate_url": job.get("affiliate_url") or job.get("brief_affiliate_url"),
+                                  "visual_qa_status": qa_status,
+                                  "visual_qa_notes": qa_notes,
+                              },
+                              ensure_ascii=False,
+                              indent=2,
+                          ),
+                          encoding="utf-8",
+                      )
+
+                      if not dry_run:
+                          new_status = "RENDERED" if qa_status != "FAILED" else "HELD_BY_AI3"
+                          self.worker.patch(
+                              f"/api/video-jobs/{job_id}",
+                              {
+                                  "edit_spec_json": clean_spec,
+                                  "duration_sec": round(final_info["duration"], 2),
+                                  "visual_qa_status": qa_status,
+                                  "visual_qa_notes": qa_notes,
+                                  "status": new_status,
+                                  "error_message": None if new_status == "RENDERED" else qa_notes,
+                              },
+                          )
+                          self.worker.patch(f"/api/scripts/{script_id}", {"status": "PRODUCED"})
+                          if qa_status == "FAILED":
+                              self.worker.notify(
+                                  "URGENT",
+                                  f"🛑 VISUAL QA GIỮ LẠI JOB #{job_id} ({title})\n• Lý do: {qa_notes}",
+                              )
+                              return False
+
+                      return True
+          ''', 4)
+          et = replace_ast_def(et, "AGAEditor", "process_job", new_process_job)
 
           p_ed.write_text(et, encoding="utf-8")
           py_compile.compile(str(p_ed), doraise=True)
@@ -1251,14 +1425,24 @@ jobs:
           print("[OK] 4/4 Da cap nhat va kiem tra config/aga_prompts_4ai.json.")
 
           # =====================================================================
-          # 5. CONG TU KIEM TRA CUOI CUNG (KHONG CANH BAO, KHONG LOI CU PHAP)
+          # 5. CONG TU KIEM TRA CUOI CUNG (AST + PY_COMPILE + DU HAM MOI)
           # =====================================================================
           for py_file in ("scripts/aga_tts_v2.py", "scripts/aga_brain.py", "scripts/aga_editor.py"):
               ast.parse(pathlib.Path(py_file).read_text(encoding="utf-8"))
               py_compile.compile(py_file, doraise=True)
+
+          ed_tree = ast.parse(pathlib.Path("scripts/aga_editor.py").read_text(encoding="utf-8"))
+          ed_cls = next(n for n in ed_tree.body if isinstance(n, ast.ClassDef) and n.name == "AGAEditor")
+          ed_methods = {n.name for n in ed_cls.body if isinstance(n, ast.FunctionDef)}
+          assert {"_fetch_niche_broll_clips", "_tag_clips_with_vision", "_normalize_edit_spec", "_render_ffmpeg", "process_job"}.issubset(ed_methods)
+
+          dl_cls = next(n for n in ed_tree.body if isinstance(n, ast.ClassDef) and n.name == "MediaDownloader")
+          dl_methods = {n.name for n in dl_cls.body if isinstance(n, ast.FunctionDef)}
+          assert {"_is_likely_image_url", "fetch_clips"}.issubset(dl_methods)
+
           for cache_dir in pathlib.Path("scripts").rglob("__pycache__"):
               shutil.rmtree(cache_dir, ignore_errors=True)
-          print("[VERIFY OK] Toan bo 4 file da vuot qua kiem tra cu phap nghiem ngat!")
+          print("[VERIFY OK] Toan bo 4 file da vuot qua kiem tra cu phap & cau truc nghiem ngat!")
           EOF_PATCH
 
       - name: Commit & Push Pro v3 Upgrade
@@ -1269,6 +1453,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "Khong co thay doi moi."
           else
-            git commit -m "Upgrade AI 2 Pro Editor v3: Cross-product B-Roll pool, Leda youthful voice, Reels clean subtitles, fresh script gate"
+            git commit -m "Upgrade AI 2 Pro Editor v3 (AST-safe): Cross-product B-Roll pool, Leda youthful voice, Reels clean subtitles"
             git push
           fi
