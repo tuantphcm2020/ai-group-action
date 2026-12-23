@@ -1,0 +1,288 @@
+name: "AGA Fix - Brain Debate & Smart Model Priority"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix_brain_debate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Upgrade AI1-AI3 revision loop & prioritize full Flash models
+        run: |
+          python3 -W error - << 'EOF_FIX'
+          import ast
+          import json
+          import pathlib
+          import py_compile
+          import shutil
+          import textwrap
+          from typing import Optional, Tuple
+
+          def indent_block(raw_text: str, spaces: int) -> str:
+              dedented = textwrap.dedent(raw_text.lstrip("\n")).rstrip("\n")
+              prefix = " " * spaces
+              return "\n".join((prefix + line if line.strip() else "") for line in dedented.splitlines())
+
+          def replace_ast_def(
+              source: str,
+              class_name: Optional[str],
+              func_name: str,
+              new_code: str,
+          ) -> str:
+              lines = source.splitlines(keepends=True)
+              tree = ast.parse(source)
+              container = tree.body
+              if class_name is not None:
+                  cls_node = next(
+                      (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name),
+                      None,
+                  )
+                  assert cls_node is not None, f"Khong tim thay class {class_name}"
+                  container = cls_node.body
+
+              target_node = next(
+                  (n for n in container if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == func_name),
+                  None,
+              )
+              assert target_node is not None, f"Khong tim thay ham {(class_name + '.') if class_name else ''}{func_name}"
+
+              start_line = target_node.lineno
+              decs = getattr(target_node, "decorator_list", None) or []
+              if decs:
+                  start_line = min(d.lineno for d in decs)
+              lines[start_line - 1 : target_node.end_lineno] = [new_code.rstrip("\n") + "\n"]
+              return "".join(lines)
+
+          # 1. Nang cap scripts/aga_brain.py
+          p_brain = pathlib.Path("scripts/aga_brain.py")
+          bt = p_brain.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+          # 1a. Uu tien ban flash day du (3.8-flash / 3.7-flash / 2.5-flash) truoc flash-lite de viet kich ban sac hon
+          new_discover = indent_block(r'''
+              def _discover_models(self, api_key: str) -> List[str]:
+                  if api_key in self._model_cache:
+                      return self._model_cache[api_key]
+                  import urllib.parse
+                  base = "https://generativelanguage.googleapis.com/v1beta/models"
+                  try:
+                      r = requests.get(
+                          f"{base}?key={urllib.parse.quote(api_key, safe='')}&pageSize=100",
+                          timeout=12,
+                      )
+                      if r.ok:
+                          skip = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image", "deep-research", "learnlm", "gemma")
+                          ranked = []
+                          for m in (r.json() or {}).get("models") or []:
+                              if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                                  continue
+                              name = str(m.get("name") or "").replace("models/", "")
+                              low = name.lower()
+                              if "gemini" not in low or any(b in low for b in skip):
+                                  continue
+                              sc = 100 if "flash" in low else (30 if "pro" in low else 0)
+                              if "flash-lite" in low:
+                                  sc -= 10
+                              vm = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
+                              if vm:
+                                  sc += int(vm.group(1)) * 25 + int(vm.group(2) or 0) * 4
+                              if "preview" in low or "exp" in low:
+                                  sc -= 8
+                              if sc > 0:
+                                  ranked.append((sc, name))
+                          ranked.sort(key=lambda x: x[0], reverse=True)
+                          picked = [n for _, n in ranked[:6]]
+                          if picked:
+                              self._model_cache[api_key] = picked
+                              return picked
+                  except Exception:
+                      pass
+                  self._model_cache[api_key] = list(self.FALLBACK_MODELS)
+                  return self._model_cache[api_key]
+          ''', 4)
+          bt = replace_ast_def(bt, "GeminiRotator", "_discover_models", new_discover)
+
+          # 1b. Nang cap vong phan bien AI 1 <-> AI 3: gui ban nhap cu + dem tu tung canh + chong ket vong cuoi
+          new_produce = indent_block(r'''
+              def _produce_one_script_with_critic(self, page_state: Dict[str, Any], desired_type: str, is_experiment: bool) -> bool:
+                  brief = self._select_brief(desired_type)
+                  if not brief:
+                      print("[WARN] Hết Brief ở trạng thái BRIEFED để viết kịch bản.")
+                      self.worker.enqueue_ai5_task("SCAN_SHOPEE_PRODUCTS", "AI1", 2, {"target_count": 15, "reason": "No BRIEFED briefs available"}, dedupe=True)
+                      return False
+
+                  brief_id = brief["id"]
+                  print(f"[AI 1] Bắt đầu viết kịch bản ({desired_type}, experiment={is_experiment}) từ Brief #{brief_id}: {brief['product_name']}")
+
+                  sys_ai1, temp_ai1, model_ai1 = self.build_system_prompt("ai1_content_director")
+                  sys_ai3, temp_ai3, model_ai3 = self.build_system_prompt("ai3_ops_growth", mode_key="critic_script")
+                  playbook_ai1 = self.get_active_playbook("AI1")
+                  playbook_ai3 = self.get_active_playbook("AI3")
+                  max_revisions = int(self.seed["operations_guardrails"]["max_veto_revisions_before_escalate"])
+
+                  critic_feedback = None
+                  last_script_data = None
+                  last_critic_data = None
+                  best_safe: Optional[Tuple[float, int, Dict[str, Any], Dict[str, Any]]] = None
+
+                  for rev in range(1, max_revisions + 1):
+                      ai1_payload: Dict[str, Any] = {
+                          "page_state": {
+                              "page_name": page_state.get("page_name"),
+                              "followers_count": page_state.get("followers_count"),
+                              "growth_stage": page_state.get("growth_stage"),
+                          },
+                          "assignment": {
+                              "required_content_type": desired_type,
+                              "is_experiment": is_experiment,
+                              "revision_round": rev,
+                          },
+                          "active_playbook_rules": playbook_ai1,
+                          "market_brief": {
+                              "product_name": brief.get("product_name"),
+                              "category": brief.get("category"),
+                              "price_vnd": brief.get("price_vnd"),
+                              "pain_points": safe_json_loads(brief.get("ai4_pain_points_json"), []),
+                              "ai4_angle_brief": safe_json_loads(brief.get("ai4_angle_brief"), brief.get("ai4_angle_brief")),
+                              "media_count": len(safe_json_loads(brief.get("raw_media_urls_json"), [])),
+                          },
+                          "critic_feedback_to_fix": critic_feedback,
+                      }
+                      if last_script_data is not None:
+                          ai1_payload["previous_draft_to_improve"] = last_script_data
+
+                      script_data = self.gemini.call_json(sys_ai1, ai1_payload, temperature=temp_ai1, preferred_model=model_ai1)
+                      last_script_data = script_data
+
+                      if str(script_data.get("decision", "")).upper() == "VETO_BRIEF":
+                          reason = script_data.get("veto_reason") or "AI 1 đánh giá Brief không đủ mạnh làm Hook"
+                          self.worker.patch(f"/api/briefs/{brief_id}", {"status": "REJECTED", "reject_reason": f"AI1 Veto: {reason}"})
+                          print(f"  -> [AI 1 VETO BRIEF] {reason}")
+                          return False
+
+                      caption_raw = str(script_data.get("caption_text") or "")
+                      caption_has_link = bool(URL_REGEX.search(caption_raw))
+                      if caption_has_link:
+                          script_data["caption_text"] = URL_REGEX.sub("", caption_raw).strip()
+
+                      # Dem chinh xac so tu tung canh bang Python de AI 3 va AI 1 khong doan mo
+                      long_scenes: List[str] = []
+                      for s_idx, sc in enumerate(script_data.get("scenes") or [], start=1):
+                          vo = str(sc.get("voiceover") or "").strip()
+                          wc = len([w for w in vo.split() if w])
+                          if wc > 11:
+                              long_scenes.append(f"Cảnh {s_idx} đang dài {wc} từ (cần rút <= 10 từ): '{vo}'")
+
+                      ai3_payload = {
+                          "growth_stage": page_state.get("growth_stage"),
+                          "required_content_type": desired_type,
+                          "active_playbook_rules": playbook_ai3,
+                          "caption_contained_url_before_strip": caption_has_link,
+                          "code_word_count_warnings": long_scenes,
+                          "candidate_script": script_data,
+                      }
+                      critic_data = self.gemini.call_json(sys_ai3, ai3_payload, temperature=temp_ai3, preferred_model=model_ai3)
+                      last_critic_data = critic_data
+
+                      c_decision = str(critic_data.get("decision") or "REVISE").upper()
+                      c_score = float(critic_data.get("overall_score") or 0)
+                      if c_score < 8.5 and c_decision == "PASS":
+                          c_decision = "REVISE"
+                      safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link
+                      print(
+                          f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | "
+                          f"Điểm: {c_score}/10 | An toàn: {safety_ok} | Cảnh >11 từ: {len(long_scenes)}"
+                      )
+
+                      if safety_ok and c_decision != "VETO":
+                          if best_safe is None or c_score > best_safe[0]:
+                              best_safe = (c_score, rev, script_data, critic_data)
+
+                      if c_decision == "PASS" and safety_ok and c_score >= 8.5:
+                          saved = self._save_script_and_enqueue_job(brief, script_data, critic_data, desired_type, rev, status="APPROVED")
+                          print(f"  -> [APPROVED] Đã lưu Script #{saved['script_id']} và tạo Video Job #{saved['job_id']} (QUEUED).")
+                          return True
+
+                      if c_decision == "VETO":
+                          reason = "; ".join(critic_data.get("drop_off_risks") or ["AI 3 phủ quyết hoàn toàn"])
+                          self._save_script_only(brief, script_data, critic_data, desired_type, rev, status="REJECTED_BY_VETO", veto_reason=reason)
+                          self.worker.patch(f"/api/briefs/{brief_id}", {"status": "REJECTED", "reject_reason": f"AI3 Veto: {reason}"})
+                          print(f"  -> [AI 3 VETO] Đã hủy kịch bản: {reason}")
+                          return False
+
+                      critic_feedback = {
+                          "drop_off_risks": critic_data.get("drop_off_risks", []),
+                          "required_fixes_for_ai1": critic_data.get("required_fixes_for_ai1", []),
+                          "exact_long_scenes_to_shorten": long_scenes,
+                      }
+
+                  # Chong ket day chuyen: sau 3 vong phan bien, neu co ban nhap an toan dat >= 8.0 thi duyet ban tot nhat
+                  if best_safe is not None and best_safe[0] >= 8.0:
+                      b_score, b_rev, b_script, b_critic = best_safe
+                      saved = self._save_script_and_enqueue_job(brief, b_script, b_critic, desired_type, b_rev, status="APPROVED")
+                      print(
+                          f"  -> [APPROVED • BEST DRAFT {b_score}/10 sau {max_revisions} vòng] "
+                          f"Đã lưu Script #{saved['script_id']} và tạo Video Job #{saved['job_id']} (QUEUED)."
+                      )
+                      return True
+
+                  veto_note = f"Bế tắc sau {max_revisions} vòng phản biện AI 1 <-> AI 3."
+                  if last_script_data:
+                      self._save_script_only(brief, last_script_data, last_critic_data or {}, desired_type, max_revisions, status="ESCALATED", veto_reason=veto_note)
+                  self.worker.notify(
+                      "URGENT",
+                      f"🆘 BẾ TẮC CHẤT LƯỢNG KỊCH BẢN (Brief #{brief_id})\n"
+                      f"• Sản phẩm: {brief['product_name']}\n"
+                      f"• AI 1 và AI 3 phản biện {max_revisions} vòng chưa đạt chuẩn.\n"
+                      f"• Lỗi cuối AI 3 chỉ ra: {', '.join((last_critic_data or {}).get('drop_off_risks', []))}"
+                  )
+                  return False
+          ''', 4)
+          bt = replace_ast_def(bt, "AGABrain", "_produce_one_script_with_critic", new_produce)
+
+          p_brain.write_text(bt, encoding="utf-8")
+
+          # 2. Them 1 dong huong dan sua nhap ro rang cho AI 1 trong config/aga_prompts_4ai.json
+          p_cfg = pathlib.Path("config/aga_prompts_4ai.json")
+          pdata = json.loads(p_cfg.read_text(encoding="utf-8"))
+          ai1_sp = pdata.get("agents", {}).get("ai1_content_director", {}).get("system_prompt")
+          rev_rule = (
+              "[PRO_V3_REVISE] KHI SỬA BẢN NHÁP (có previous_draft_to_improve & critic_feedback_to_fix): "
+              "Giữ ý hay, rút gọn TRIỆT ĐỂ mọi câu trong exact_long_scenes_to_shorten xuống TỐI ĐA 9 TỪ, "
+              "và thay câu mở đầu 3 giây thành câu chạm nỗi đau/sự thật bất ngờ (TUYỆT ĐỐI không rao bán hay nhắc tên/giá sản phẩm ở cảnh 1)."
+          )
+          if isinstance(ai1_sp, list) and rev_rule not in ai1_sp:
+              ai1_sp.append(rev_rule)
+              p_cfg.write_text(json.dumps(pdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          # 3. Kiem tra nghiem ngat cu phap + cau truc
+          tree = ast.parse(p_brain.read_text(encoding="utf-8"))
+          py_compile.compile(str(p_brain), doraise=True)
+          json.loads(p_cfg.read_text(encoding="utf-8"))
+
+          brain_cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AGABrain")
+          assert "_produce_one_script_with_critic" in {n.name for n in brain_cls.body if isinstance(n, ast.FunctionDef)}
+          rot_cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "GeminiRotator")
+          assert "_discover_models" in {n.name for n in rot_cls.body if isinstance(n, ast.FunctionDef)}
+
+          for cache_dir in pathlib.Path("scripts").rglob("__pycache__"):
+              shutil.rmtree(cache_dir, ignore_errors=True)
+          print("[VERIFY OK] Da nang cap vong phan bien AI 1 <-> AI 3 va uu tien model Flash day du!")
+          EOF_FIX
+
+      - name: Commit & Push Brain Debate Fix
+        run: |
+          git config user.name "AGA AutoFix"
+          git config user.email "actions@github.com"
+          git add scripts/aga_brain.py config/aga_prompts_4ai.json
+          if git diff --cached --quiet; then
+            echo "Khong co thay doi moi."
+          else
+            git commit -m "Fix AI1-AI3 revision loop: pass previous draft + exact word counts, prioritize full Flash models"
+            git push
+          fi
