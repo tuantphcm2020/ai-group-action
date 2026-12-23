@@ -611,6 +611,29 @@ def main() -> None:
         except Exception as exc:
             print(f"[WARN] Không gửi được báo cáo Telegram: {exc}")
 
+    tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    preview_mp4 = Path(args.output_dir) / "smoke_preview.mp4"
+    if args.send_telegram and args.render_preview and tg_token and tg_chat_id and preview_mp4.exists():
+        try:
+            tg_api = "https" "://api.telegram.org"
+            with preview_mp4.open("rb") as vf:
+                rv = requests.post(
+                    f"{tg_api}/bot{tg_token}/sendVideo",
+                    data={
+                        "chat_id": tg_chat_id,
+                        "caption": "🎬 Video mẫu Smoke Test (1080x1920 Safe Zone + TTS) — AI Group Action",
+                        "supports_streaming": "true",
+                    },
+                    files={"video": (preview_mp4.name, vf, "video/mp4")},
+                    timeout=120,
+                )
+            if rv.ok and (rv.json() or {}).get("ok"):
+                print("[OK] Đã gửi file smoke_preview.mp4 trực tiếp về Telegram.")
+            else:
+                print(f"[WARN] Telegram sendVideo lỗi: {rv.text[:180]}")
+        except Exception as exc:
+            print(f"[WARN] Không gửi được smoke_preview.mp4 về Telegram: {exc}")
+
     if report.has_failure():
         print("\n[RESULT] CÓ MỤC BỊ FAIL — Hãy xử lý các dòng [FAIL] ở trên trước khi bật chạy thật!")
         sys.exit(1)

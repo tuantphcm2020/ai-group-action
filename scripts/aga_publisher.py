@@ -380,6 +380,22 @@ class AGAPublisher:
 
             if dry_run:
                 print(f"  -> [DRY-RUN] Bỏ qua gọi Meta API cho {vpath.name}.")
+                tg_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+                tg_cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+                if tg_tok and tg_cid and vpath.exists():
+                    try:
+                        tg_api = "https" "://api.telegram.org"
+                        cap = f"🎬 [DRY-RUN PREVIEW] Job #{jid} | {content_type}\n{title}\n\n{description[:600]}"
+                        with vpath.open("rb") as vf:
+                            rv = requests.post(
+                                f"{tg_api}/bot{tg_tok}/sendVideo",
+                                data={"chat_id": tg_cid, "caption": cap[:1000], "supports_streaming": "true"},
+                                files={"video": (vpath.name, vf, "video/mp4")},
+                                timeout=120,
+                            )
+                        print(f"  -> [DRY-RUN] Đã gửi video preview về Telegram (ok={rv.ok}).")
+                    except Exception as exc:
+                        print(f"  -> [WARN] Không gửi được video dry-run qua Telegram: {exc}")
                 continue
 
             try:
