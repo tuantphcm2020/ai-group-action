@@ -356,6 +356,8 @@ def check_media_tools(report: SmokeReport, dl_server_url: str) -> None:
 
     try:
         import edge_tts  # noqa: F401
+        import aga_tts_v2
+        aga_tts_v2.install_hook()
         from PIL import Image  # noqa: F401
         report.add("Thư viện Python Media", "PASS", "Đã cài đủ edge-tts và Pillow.")
     except Exception as exc:

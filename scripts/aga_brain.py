@@ -525,6 +525,9 @@ class AGABrain:
             try:
                 res = self.gemini.call_json(sys_prompt, payload, temperature=temp, preferred_model=model)
                 score = float(res.get("ai4_score") or 0)
+                # UPGRADE_V2_SCORE_GATE: AI 3 Critic duoi 8.5 bat buoc REVISE
+                if isinstance(res, dict) and 'overall_score' in res and float(res.get('overall_score') or 0) < 8.5:
+                    res['decision'] = 'REVISE'
                 decision = str(res.get("decision") or "REJECTED").upper()
                 has_media = len(safe_json_loads(b.get("raw_media_urls_json"), [])) > 0
 

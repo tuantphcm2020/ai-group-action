@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import edge_tts
+import aga_tts_v2
+aga_tts_v2.install_hook()
 import requests
 from PIL import Image, ImageDraw, ImageFont
 
@@ -1378,6 +1380,12 @@ class AGAEditor:
 
             # 1. Tải kho tư liệu thật
             clips = self.downloader.fetch_clips(raw_media, work_dir, width, height)
+            # UPGRADE_V2_DROP_STATIC: Uu tien 100% clip video dong neu da du >= 12 giay
+            _real_clips = [c for c in clips if not (c.get('is_image') if isinstance(c, dict) else getattr(c, 'is_image', False))]
+            _real_dur = sum(float((c.get('duration') if isinstance(c, dict) else getattr(c, 'duration', 0)) or 0) for c in _real_clips)
+            if len(_real_clips) >= 2 and _real_dur >= 12.0 and len(_real_clips) < len(clips):
+                print(f'  [MEDIA FILTER] Đã đủ {_real_dur:.1f}s video động thật ({len(_real_clips)} clip) -> loại bỏ {len(clips) - len(_real_clips)} ảnh tĩnh Shopee!')
+                clips = _real_clips
             if not clips:
                 raise RuntimeError(f"Job #{job_id}: Không tải được clip/ảnh hợp lệ nào từ {len(raw_media)} link.")
 

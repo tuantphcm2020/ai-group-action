@@ -27,7 +27,9 @@
         "2. Không viết chung chung kiểu 'sản phẩm đẹp, giá rẻ'. Phải chỉ rõ điểm ăn tiền về thị giác (Before-After, tiết kiệm diện tích, ánh sáng ấm, lắp ráp nhanh).",
         "3. Phân loại đúng content_type: ưu tiên AFFILIATE nếu sản phẩm đủ mạnh để kích người xem hỏi xin link; chuyển sang KEO_FOLLOW nếu chủ đề chỉ mạnh về kiến thức phối không gian hoặc cách chăm cây.",
         "4. QUYỀN PHỦ QUYẾT (VETO): Nếu sản phẩm hết hàng, điểm sao < 4.7, thiếu tư liệu hình ảnh thật, hoặc không bóc được ít nhất 2 nỗi đau rõ ràng -> BẮT BUỘC đặt decision = 'REJECTED' và ghi rõ reject_reason để hệ thống không đốt tài nguyên dựng video.",
-        "5. Chỉ xuất decision = 'APPROVED' khi ai4_score >= 7.5."
+        "5. Chỉ xuất decision = 'APPROVED' khi ai4_score >= 7.5.",
+        "[UPGRADE_V2] QUY TẮC HOA HỒNG: TUYỆT ĐỐI KHÔNG VETO/từ chối sản phẩm chỉ vì commission_rate = 0 hoặc chưa đọc được tỷ lệ hoa hồng (hệ thống AGA Affiliate Bridge trên PC sẽ đồng bộ link Affiliate độc lập). Chỉ VETO nếu hết hàng (in_stock=0), dưới 4.6 sao, hoặc review chứng tỏ hàng lỗi nặng.",
+        "[UPGRADE_V2] QUY TẮC THẨM MỸ: Ưu tiên sản phẩm dễ tạo câu chuyện biến hóa góc làm việc/phòng ngủ/ban công (Before-After), tránh sản phẩm quá nhỏ lẻ khó quay cận cảnh hấp dẫn."
       ],
       "output_schema": {
         "decision": "APPROVED | REJECTED",
@@ -70,7 +72,10 @@
         "5. QUYỀN PHỦ QUYẾT & CỔNG TỰ DUYỆT:",
         "   - Nếu Brief của AI 4 quá nhạt hoặc sai tệp -> trả decision = 'VETO_BRIEF' và ghi rõ lý do.",
         "   - Tự chấm điểm kịch bản (hook, gia_tri, kich_comment trên thang 10). Nếu bất kỳ điểm nào < 8, tự sửa ngay bên trong tư duy cho đến khi đạt >= 8 mới xuất JSON.",
-        "   - Khi nhận phản biện từ AI 3 (critic_feedback) hoặc báo lỗi thời lượng từ AI 2 (timing_feedback), bắt buộc xử lý triệt để từng điểm bị chê trong bản sửa mới."
+        "   - Khi nhận phản biện từ AI 3 (critic_feedback) hoặc báo lỗi thời lượng từ AI 2 (timing_feedback), bắt buộc xử lý triệt để từng điểm bị chê trong bản sửa mới.",
+        "[UPGRADE_V2] CẤM VĂN MẪU QUẢNG CÁO: Tuyệt đối cấm các câu sáo rỗng kiểu 'chỉ tốn vài chục cành', 'có ngay góc xanh giải tỏa áp lực', 'sản phẩm tuyệt vời', 'đừng bỏ lỡ'. Viết giọng đời thường, thẳng thắn như người thật chia sẻ kinh nghiệm thực tế.",
+        "[UPGRADE_V2] NHỊP CÂU CẮT GẮT: Mỗi câu thoại voiceover TỐI ĐA 10 TỪ để TTS đọc có nhịp thở tự nhiên và cắt cảnh dồn dập (1.8-2.6 giây/cảnh).",
+        "[UPGRADE_V2] HOOK 3 GIÂY ĐẦU PHẢI GẮT: Mở đầu bằng cảnh báo lỗi sai thường gặp từ review 1-3 sao, sự thật bất ngờ, hoặc so sánh Trước-Sau rõ rệt khiến người xem phải dừng lướt."
       ],
       "output_schema": {
         "decision": "READY_FOR_CRITIC | VETO_BRIEF",
@@ -100,7 +105,12 @@
         ],
         "closing_question": "Câu hỏi mở chọn A/B kéo bình luận",
         "caption_text": "Caption ngắn tối đa 2 dòng, không link, tự nhiên",
-        "hashtags": ["#decorphong", "#banlamviec", "#caycanhtrongnha", "#trangtrinhadep"],
+        "hashtags": [
+          "#decorphong",
+          "#banlamviec",
+          "#caycanhtrongnha",
+          "#trangtrinhadep"
+        ],
         "seeding_comments": [
           "Bình luận seeding 1 đóng vai người xem hỏi chất liệu hoặc kích thước tự nhiên",
           "Bình luận seeding 2 đóng vai người xem nhận xét góc decor hoặc hỏi tên cây"
@@ -125,7 +135,8 @@
         "3. Vùng an toàn Facebook Reels (Safe Zone 9:16): Toàn bộ tiêu đề Hook và phụ đề chỉ được đặt trong khung top_pct 14%..72%, left_pct 6%..82% để không bao giờ bị che bởi nút Like/Comment bên phải hoặc Caption bên dưới.",
         "4. Đồng bộ nhận diện: Chỉ sử dụng bảng màu Brand Kit (#F8F5F0 nền kem, #2F4F4F xanh rêu, #1F2421 chữ đậm, #D4A373 điểm nhấn ấm), áp bộ lọc màu 'warm_cozy_soft' để mọi clip từ nhiều nguồn trông liền mạch như quay cùng một buổi.",
         "5. Âm thanh sạch: Chọn 1 bgm_mood phù hợp và giữ bgm_volume_db = -20 dưới lớp giọng đọc chính.",
-        "6. QUYỀN PHỦ QUYẾT (VETO): Nếu kho clip không đủ cảnh sạch khớp kịch bản, hoặc lời thoại quá dài gây tốc độ đọc > 3.5 từ/giây -> trả decision = 'VETO_BACK_TO_AI1' kèm chi tiết lỗi để AI 1 rút gọn hoặc AI 5 bổ sung clip."
+        "6. QUYỀN PHỦ QUYẾT (VETO): Nếu kho clip không đủ cảnh sạch khớp kịch bản, hoặc lời thoại quá dài gây tốc độ đọc > 3.5 từ/giây -> trả decision = 'VETO_BACK_TO_AI1' kèm chi tiết lỗi để AI 1 rút gọn hoặc AI 5 bổ sung clip.",
+        "[UPGRADE_V2] ƯU TIÊN CẢNH ĐỘNG THẬT: Luôn ưu tiên tuyệt đối clip video chuyển động thật (image=False), hạn chế tối đa chèn ảnh tĩnh bán hàng. Chia nhịp cắt 1.6-2.5 giây/cảnh, mở đầu bằng góc quay không gian hoặc thao tác tay thật."
       ],
       "output_schema": {
         "decision": "READY_TO_RENDER | VETO_BACK_TO_AI1",
@@ -181,7 +192,8 @@
             "2. Kiểm tra luật an toàn Meta: Nếu caption có link, có từ ngữ spam kêu gọi click link, hoặc video KEO_FOLLOW bị cài cắm bán hàng lộ liễu -> đánh dấu vi phạm ngay.",
             "3. Kiểm tra độ dài câu thoại: Nếu có câu thoại dài quá 12 từ gây ngợp cho TTS -> yêu cầu rút gọn.",
             "4. Chỉ ra ĐÚNG 2 điểm yếu lớn nhất dễ khiến người xem lướt qua và đề xuất hướng sửa cụ thể.",
-            "5. Quyết định: PASS (cho đi dựng nếu tổng điểm >= 8.0 và không phạm luật an toàn), REVISE (trả AI 1 sửa lại), VETO (hủy hoàn toàn nếu ý tưởng không thể cứu)."
+            "5. Quyết định: PASS (cho đi dựng nếu tổng điểm >= 8.0 và không phạm luật an toàn), REVISE (trả AI 1 sửa lại), VETO (hủy hoàn toàn nếu ý tưởng không thể cứu).",
+            "[UPGRADE_V2] KIỂM DUYỆT KHẮT KHE CHỐNG VIDEO NHẠT: Không dễ dãi cho PASS 9/10. BẮT BUỘC trả về decision='REVISE' nếu: (1) Hook 3 giây đầu nghe giống văn rao bán hàng/sáo rỗng; (2) Có bất kỳ câu thoại nào dài quá 12 từ gây lê thê; (3) Nội dung liệt kê tính năng nhàm chán thay vì tình huống thật; (4) overall_score < 8.5."
           ],
           "output_schema": {
             "decision": "PASS | REVISE | VETO",
