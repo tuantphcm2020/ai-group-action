@@ -363,25 +363,34 @@ jobs:
           py_compile.compile(str(p_tts), doraise=True)
           print("[OK] Da tao scripts/aga_tts_v2.py (Gemini Native TTS + Piper + Edge + gTTS).")
 
-          # Gan hook vao scripts/aga_editor.py va scripts/aga_smoke_test.py
+          # Gan hook vao scripts/aga_editor.py va scripts/aga_smoke_test.py (giu dung thut le)
           for target_rel in ("scripts/aga_editor.py", "scripts/aga_smoke_test.py"):
               pt = pathlib.Path(target_rel)
               if not pt.exists():
                   continue
               txt = pt.read_text(encoding="utf-8")
               if "aga_tts_v2" not in txt:
-                  hook_block = "import aga_tts_v2\naga_tts_v2.install_hook()\n"
-                  if "import edge_tts" in txt:
-                      txt = txt.replace("import edge_tts", "import edge_tts\n" + hook_block, 1)
-                  elif "from edge_tts import Communicate" in txt:
-                      txt = txt.replace(
-                          "from edge_tts import Communicate",
-                          "import edge_tts\n" + hook_block + "Communicate = edge_tts.Communicate",
-                          1,
+                  def _inject_hook(m):
+                      ind = m.group("ind")
+                      line = m.group(0)
+                      if "from edge_tts import Communicate" in line:
+                          return f"{ind}import edge_tts\n{ind}import aga_tts_v2\n{ind}aga_tts_v2.install_hook()\n{ind}Communicate = edge_tts.Communicate"
+                      return f"{line}\n{ind}import aga_tts_v2\n{ind}aga_tts_v2.install_hook()"
+
+                  txt2, n = re.subn(
+                      r"(?m)^(?P<ind>[ \t]*)(?:import edge_tts|from edge_tts import Communicate)\b[^\n]*",
+                      _inject_hook,
+                      txt,
+                  )
+                  if n == 0:
+                      txt2, n = re.subn(
+                          r"(?m)^(?P<ind>[ \t]*)import requests\b[^\n]*",
+                          _inject_hook,
+                          txt,
+                          count=1,
                       )
-                  else:
-                      txt = re.sub(r"(import requests\n)", r"\1" + hook_block, txt, count=1)
-                  pt.write_text(txt, encoding="utf-8")
+                  assert n >= 1, f"Khong tim thay diem chen hook trong {target_rel}"
+                  pt.write_text(txt2, encoding="utf-8")
                   py_compile.compile(str(pt), doraise=True)
                   print(f"[OK] Da gan Gemini Native TTS v2 vao {target_rel}.")
 
@@ -459,21 +468,30 @@ jobs:
           prompt_file.write_text(json.dumps(pdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           print(f"[OK] Da nang cap Prompt chat luong cao cho 4 AI trong {prompt_file}.")
 
-          # Khoa cung nguong score >= 8.5 trong scripts/aga_brain.py
+          # Khoa cung nguong score >= 8.5 chi cho AI 3 Critic (khong anh huong AI 4) trong scripts/aga_brain.py
           p_brain = pathlib.Path("scripts/aga_brain.py")
           if p_brain.exists():
               bt = p_brain.read_text(encoding="utf-8")
               if "UPGRADE_V2_SCORE_GATE" not in bt:
+                  def _gate_critic(m):
+                      ind = m.group("ind")
+                      obj = m.group("obj")
+                      return (
+                          f"{ind}# UPGRADE_V2_SCORE_GATE: AI 3 Critic duoi 8.5 bat buoc REVISE\n"
+                          f"{ind}if isinstance({obj}, dict) and 'overall_score' in {obj} and float({obj}.get('overall_score') or 0) < 8.5:\n"
+                          f"{ind}    {obj}['decision'] = 'REVISE'\n"
+                          f"{m.group(0)}"
+                      )
+
                   bt2, nb = re.subn(
-                      r"(?P<ind>[ \t]+)(?P<var>decision|critic_decision)\s*=\s*str\((?P<obj>[a-zA-Z0-9_]+)\.get\([\"']decision[\"']",
-                      r"\g<ind># UPGRADE_V2_SCORE_GATE: duoi 8.5 bat buoc REVISE\n\g<ind>if float(\g<obj>.get('overall_score') or 0) < 8.5:\n\g<ind>    \g<obj>['decision'] = 'REVISE'\n\g<ind>\g<var> = str(\g<obj>.get('decision'",
+                      r"(?m)^(?P<ind>[ \t]+)(?P<var>decision|critic_decision)\s*=\s*str\((?P<obj>[a-zA-Z0-9_]+)\.get\([\"']decision[\"']",
+                      _gate_critic,
                       bt,
-                      count=1,
                   )
-                  if nb == 1:
+                  if nb >= 1:
                       p_brain.write_text(bt2, encoding="utf-8")
                       py_compile.compile(str(p_brain), doraise=True)
-                      print("[OK] Da khoa cung nguong AI 3 Critic >= 8.5 trong scripts/aga_brain.py.")
+                      print(f"[OK] Da khoa cung nguong AI 3 Critic >= 8.5 trong scripts/aga_brain.py ({nb} diem kiem tra).")
 
           # =====================================================================
           # MUI 3: LOAI ANH TINH SHOPEE KHI DA DU CLIP VIDEO DONG TRONG aga_editor.py
@@ -482,13 +500,8 @@ jobs:
           if p_ed.exists():
               et = p_ed.read_text(encoding="utf-8")
               if "UPGRADE_V2_DROP_STATIC" not in et:
-                  # Tim diem ngay sau vong lap [MEDIA] San sang va truoc [VISION]
-                  pat_ed = re.compile(
-                      r"(?P<ind>[ \t]+)for (?P<item>[a-zA-Z0-9_]+) in (?P<list>[a-zA-Z0-9_]+):\n(?P<ind2>[ \t]+)(?:if|print|.*\[VISION\])"
-                  )
-                  # Tim bien danh sach media da tai xong (chua dict co key is_image / duration)
                   m_list = re.search(
-                      r"(?P<ind>[ \t]+)if not (?P<lst>[a-zA-Z0-9_]+):\n[ \t]+raise RuntimeError\([^\n]*(?:media|clip|tư liệu)",
+                      r"(?m)^(?P<ind>[ \t]+)if not (?P<lst>[a-zA-Z0-9_]+):\n[ \t]+raise RuntimeError\([^\n]*(?:media|clip|tư liệu)",
                       et,
                       re.I,
                   )
