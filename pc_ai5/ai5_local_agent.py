@@ -229,7 +229,7 @@ class GeminiVisionClient:
                 idx = (self.cursor + offset) % len(self.keys)
                 api_key = self.keys[idx]
                 endpoint = (
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                    (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent" if api_key.startswith("AQ.") else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
                 )
                 body = {
                     "contents": [{"role": "user", "parts": parts}],

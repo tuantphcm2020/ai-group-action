@@ -182,7 +182,7 @@ def check_gemini_keys(report: SmokeReport, keys_csv: str) -> Tuple[str, str]:
         for model in GEMINI_TEST_MODELS:
             try:
                 resp = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent" if key.startswith("AQ.") else (f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent" if api_key.startswith("AQ.") else f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")),
                     params={"key": key},
                     json={
                         "contents": [{"role": "user", "parts": [{"text": 'Trả về JSON duy nhất: {"ok":true}'}]}],
@@ -191,6 +191,7 @@ def check_gemini_keys(report: SmokeReport, keys_csv: str) -> Tuple[str, str]:
                     timeout=25,
                 )
                 if resp.status_code == 404:
+                    last_err = f"HTTP 404 ({model}): {resp.text[:140]}"
                     continue
                 if resp.ok:
                     txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
