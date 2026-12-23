@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   produce_and_publish:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
 
     env:
@@ -59,7 +59,7 @@ jobs:
       - name: Verify FFmpeg & Install Python dependencies
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update -y && sudo apt-get install -y ffmpeg
+            sudo apt-get update -y && sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           python -m pip install --upgrade pip
           pip install requests edge-tts Pillow yt-dlp gTTS
