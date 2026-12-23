@@ -1,0 +1,74 @@
+name: "AGA Fix - Support AQ Gemini Keys"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch_aq:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Patch Gemini endpoints to support AQ. and AIzaSy keys
+        run: |
+          python3 - << 'EOF'
+          import pathlib, py_compile, re
+
+          H_VTX = "https" "://aiplatform.googleapis.com/v1/publishers/google/models"
+          H_STD = "https" "://generativelanguage.googleapis.com/v1beta/models"
+          OLD_EP = 'f"' + H_STD + '/{model}:generateContent"'
+
+          def make_expr(var_name: str) -> str:
+              return f'(f"{H_VTX}/{{model}}:generateContent" if {var_name}.startswith("AQ.") else f"{H_STD}/{{model}}:generateContent")'
+
+          # 1. Patch brain, editor, pc_ai5 (dung bien api_key)
+          for rel in ["scripts/aga_brain.py", "scripts/aga_editor.py", "pc_ai5/ai5_local_agent.py"]:
+              p = pathlib.Path(rel)
+              if not p.exists():
+                  continue
+              txt = p.read_text(encoding="utf-8")
+              changed = False
+              if OLD_EP in txt:
+                  txt = txt.replace(OLD_EP, make_expr("api_key"))
+                  changed = True
+              # Vertex AI yeu cau role: user trong contents
+              if '"contents": [{"parts": parts}]' in txt:
+                  txt = txt.replace('"contents": [{"parts": parts}]', '"contents": [{"role": "user", "parts": parts}]')
+                  changed = True
+              if changed:
+                  p.write_text(txt, encoding="utf-8")
+                  py_compile.compile(str(p), doraise=True)
+                  print(f"[OK] Da nang cap ho tro khoa AQ.: {rel}")
+
+          # 2. Patch aga_smoke_test.py (lan 1 dung bien key, lan 2 dung bien api_key + ghi ro loi 404)
+          sp = pathlib.Path("scripts/aga_smoke_test.py")
+          if sp.exists():
+              txt = sp.read_text(encoding="utf-8")
+              if OLD_EP in txt:
+                  txt = txt.replace(OLD_EP, make_expr("key"), 1)
+                  txt = txt.replace(OLD_EP, make_expr("api_key"), 1)
+              txt = re.sub(
+                  r"if resp\.status_code == 404:\s+continue",
+                  'if resp.status_code == 404:\n                    last_err = f"HTTP 404 ({model}): {resp.text[:140]}"\n                    continue',
+                  txt,
+              )
+              sp.write_text(txt, encoding="utf-8")
+              py_compile.compile(str(sp), doraise=True)
+              print("[OK] Da nang cap scripts/aga_smoke_test.py")
+          EOF
+
+      - name: Commit & Push patched files
+        run: |
+          git config user.name "AGA AutoFix"
+          git config user.email "actions@github.com"
+          git add scripts pc_ai5
+          if git diff --cached --quiet; then
+            echo "Khong co thay doi moi."
+          else
+            git commit -m "Support Vertex AI Express (AQ.) and AI Studio keys"
+            git push
+          fi
