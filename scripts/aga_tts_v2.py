@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-AGA TTS Engine v2 — Port truc tiep tu 2K Auto Reels v2.3:
-Tang 1: Gemini 2.5 Flash Native TTS (dung dan GEMINI_API_KEYS, giong review cuc tu nhien)
-Tang 2: Piper Neural TTS Offline (vi_VN-vais1000-medium chay CPU, 0d, khong chan IP)
-Tang 3: Edge-TTS goc (timeout cung 8s + ngat mach tuc thi)
-Tang 4: gTTS du phong an toan (co tinh chinh cao do & toc do bang FFmpeg)
+AGA TTS Engine v3 — Giong review tre trung, sang giong (Gemini Native TTS Leda)
+Tang 1: Gemini 2.5 Flash Native TTS (Leda / Puck / Charon)
+Tang 2: Piper Neural TTS Offline (vi_VN-vais1000-medium)
+Tang 3: Edge-TTS goc (timeout cung 8s + circuit breaker)
+Tang 4: gTTS du phong an toan (tinh chinh toc do + cao do)
 """
 
 import asyncio
@@ -26,14 +26,14 @@ import requests
 
 GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
 GEMINI_TTS_VOICES = {
-    "vi_female": "Kore",
+    "vi_female": "Leda",
     "vi_female_bright": "Leda",
     "vi_male": "Puck",
     "vi_male_deep": "Charon",
 }
 
 PIPER_VI_MODEL_NAME = "vi_VN-vais1000-medium"
-PIPER_VI_BASE_URL = "https" "://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium"
+PIPER_VI_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium"
 
 _STATE_LOCK = threading.Lock()
 _PIPER_LOCK = threading.Lock()
@@ -58,7 +58,13 @@ def _voice_mode_from_edge_name(edge_voice: str) -> str:
     return "vi_female"
 
 
-def _convert_audio_to_target(src_path: str, dst_path: str, speed: float = 1.0, pitch: float = 1.0) -> bool:
+def _convert_audio_to_target(
+    src_path: str,
+    dst_path: str,
+    speed: float = 1.08,
+    pitch: float = 1.0,
+    crisp_eq: bool = True,
+) -> bool:
     dst = str(dst_path)
     Path(dst).parent.mkdir(parents=True, exist_ok=True)
     filters = []
@@ -68,6 +74,9 @@ def _convert_audio_to_target(src_path: str, dst_path: str, speed: float = 1.0, p
         filters.append(f"aresample=44100,asetrate={sr},aresample=44100,atempo={at:.3f}")
     elif abs(speed - 1.0) > 0.01:
         filters.append(f"atempo={max(0.55, min(1.85, speed)):.3f}")
+
+    if crisp_eq:
+        filters.append("highpass=f=85,equalizer=f=3800:t=q:w=1.2:g=2.0")
 
     cmd = ["ffmpeg", "-y", "-i", src_path]
     if filters:
@@ -85,7 +94,7 @@ def _synth_gemini(text: str, voice_mode: str, tmp_dir: str) -> Tuple[bool, str]:
     keys = _get_keys()
     if not keys:
         return False, ""
-    voice_name = GEMINI_TTS_VOICES.get(voice_mode, "Kore")
+    voice_name = GEMINI_TTS_VOICES.get(voice_mode, "Leda")
     clean_text = str(text or "").strip()
     if not clean_text:
         return False, ""
@@ -102,7 +111,7 @@ def _synth_gemini(text: str, voice_mode: str, tmp_dir: str) -> Tuple[bool, str]:
         },
     }
 
-    base = "https" "://generativelanguage.googleapis.com/v1beta/models"
+    base = "https://generativelanguage.googleapis.com/v1beta/models"
     for attempt in range(2):
         with _STATE_LOCK:
             avail = [k for k in keys if k not in _EXHAUSTED_KEYS]
@@ -122,7 +131,7 @@ def _synth_gemini(text: str, voice_mode: str, tmp_dir: str) -> Tuple[bool, str]:
                 if r.status_code in (401, 403, 429):
                     with _STATE_LOCK:
                         _EXHAUSTED_KEYS.add(key)
-                    print(f"  [TTS v2 • Gemini] Key ...{key[-6:]} HTTP {r.status_code} -> doi key/tang tiep.")
+                    print(f"  [TTS v3 • Gemini] Key ...{key[-6:]} HTTP {r.status_code} -> doi key/tang tiep.")
                     continue
                 if not r.ok:
                     transient = True
@@ -220,7 +229,6 @@ def _synth_piper(text: str, tmp_dir: str) -> Tuple[bool, str]:
         try:
             import importlib.util as _iu
             if _iu.find_spec("piper") is None:
-                # Tu dong cai nhanh piper-tts chi khi Tang 1 Gemini TTS bi het luot
                 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "piper-tts"], capture_output=True, timeout=60)
                 piper_bin = shutil.which("piper")
                 if not piper_bin and _iu.find_spec("piper") is None:
@@ -247,21 +255,19 @@ def _synth_piper(text: str, tmp_dir: str) -> Tuple[bool, str]:
     return False, ""
 
 
-def synthesize_sync(text: str, out_path: str, voice: str = "vi-VN-HoaiMyNeural", rate: str = "+4%") -> str:
+def synthesize_sync(text: str, out_path: str, voice: str = "vi-VN-HoaiMyNeural", rate: str = "+6%") -> str:
     vmode = _voice_mode_from_edge_name(voice)
     with tempfile.TemporaryDirectory(prefix="aga_tts_") as td:
-        # Tang 1: Gemini Native TTS
         ok, p = _synth_gemini(text, vmode, td)
-        if ok and _convert_audio_to_target(p, out_path, speed=1.05, pitch=1.0):
-            print(f"  [TTS v2] Da tao giong review tu nhien bang: Gemini Native TTS ({GEMINI_TTS_VOICES.get(vmode)})")
+        if ok and _convert_audio_to_target(p, out_path, speed=1.08, pitch=1.02, crisp_eq=True):
+            print(f"  [TTS v3] Giong tre trung: Gemini Native TTS ({GEMINI_TTS_VOICES.get(vmode)}, 1.08x)")
             return "gemini"
 
-        # Tang 2: Piper Neural Offline
         ok, p = _synth_piper(text, td)
         if ok:
-            pitch = 0.84 if vmode == "vi_male" else 1.0
-            if _convert_audio_to_target(p, out_path, speed=1.06, pitch=pitch):
-                print("  [TTS v2] Da tao giong bang: Piper Neural Offline")
+            pitch = 0.85 if vmode == "vi_male" else 1.05
+            if _convert_audio_to_target(p, out_path, speed=1.08, pitch=pitch, crisp_eq=True):
+                print("  [TTS v3] Da tao giong bang: Piper Neural Offline")
                 return "piper"
 
     return ""
@@ -282,7 +288,6 @@ class SmartCommunicate:
         if eng:
             return
 
-        # Tang 3: Edge-TTS goc (timeout 8s + circuit breaker)
         if _ORIG_COMMUNICATE is not None and not _EDGE_OPEN:
             try:
                 orig = _ORIG_COMMUNICATE(
@@ -295,21 +300,20 @@ class SmartCommunicate:
                 )
                 await asyncio.wait_for(orig.save(audio_fname, metadata_fname), timeout=8.0)
                 if os.path.isfile(audio_fname) and os.path.getsize(audio_fname) > 400:
-                    print("  [TTS v2] Da tao giong bang: Edge-TTS")
+                    print("  [TTS v3] Da tao giong bang: Edge-TTS")
                     return
             except Exception:
                 _EDGE_OPEN = True
 
-        # Tang 4: gTTS du phong cuoi (co chinh nhip nhanh tu nhien)
         def _run_gtts():
             from gtts import gTTS
             with tempfile.TemporaryDirectory(prefix="aga_gtts_") as td:
                 raw_mp3 = os.path.join(td, "raw.mp3")
                 gTTS(text=self.text, lang="vi", slow=False).save(raw_mp3)
                 vmode = _voice_mode_from_edge_name(self.voice)
-                pitch = 0.82 if vmode == "vi_male" else 1.0
-                _convert_audio_to_target(raw_mp3, str(audio_fname), speed=1.10, pitch=pitch)
-                print("  [TTS v2] Da tao giong du phong bang: gTTS")
+                pitch = 0.84 if vmode == "vi_male" else 1.06
+                _convert_audio_to_target(raw_mp3, str(audio_fname), speed=1.12, pitch=pitch, crisp_eq=True)
+                print("  [TTS v3] Da tao giong du phong bang: gTTS")
 
         await asyncio.to_thread(_run_gtts)
 
@@ -331,4 +335,4 @@ def install_hook() -> None:
         edge_tts.Communicate = SmartCommunicate
         _HOOKED = True
     except Exception as exc:
-        print(f"[TTS v2 WARN] Khong the gan hook edge_tts: {exc}")
+        print(f"[TTS v3 WARN] Khong the gan hook edge_tts: {exc}")

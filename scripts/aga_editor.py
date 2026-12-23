@@ -496,20 +496,45 @@ class MediaDownloader:
             print(f"[WARN] Không chuyển ảnh thành clip được: {exc}")
             return False
 
-    def fetch_clips(self, raw_urls: List[str], work_dir: Path, width: int, height: int) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _is_likely_image_url(url: str) -> bool:
+        low = str(url or "").lower().split("?")[0]
+        if any(low.endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", "_tn")):
+            return True
+        if "img.susercontent.com" in low or "cf.shopee.vn/file/" in low:
+            return True
+        return False
+
+    def fetch_clips(
+        self,
+        raw_urls: List[str],
+        work_dir: Path,
+        width: int,
+        height: int,
+        prefix: str = "clip",
+        max_items: int = 8,
+        video_only: bool = False,
+        clip_role: str = "HERO_PRODUCT",
+    ) -> List[Dict[str, Any]]:
         clips: List[Dict[str, Any]] = []
         raw_dir = work_dir / "raw_media"
         raw_dir.mkdir(parents=True, exist_ok=True)
 
-        for idx, url in enumerate(raw_urls[:8], start=1):
+        idx = 0
+        for url in raw_urls:
+            if len(clips) >= max_items:
+                break
             if not isinstance(url, str) or not url.strip():
                 continue
             url = url.strip()
-            clip_id = f"clip_{idx:02d}"
+            if video_only and self._is_likely_image_url(url):
+                continue
+
+            idx += 1
+            clip_id = f"{prefix}_{idx:02d}"
             out_mp4 = raw_dir / f"{clip_id}.mp4"
             tmp_file = raw_dir / f"{clip_id}_dl.tmp"
 
-            # Hỗ trợ file local khi chạy test ở Phần 8
             if os.path.isfile(url):
                 shutil.copy(url, tmp_file)
                 downloaded = True
@@ -523,7 +548,6 @@ class MediaDownloader:
             if not downloaded or not tmp_file.exists():
                 continue
 
-            # Kiểm tra xem file tải về là ảnh hay video
             is_image = False
             try:
                 with Image.open(tmp_file) as im:
@@ -533,6 +557,12 @@ class MediaDownloader:
                 is_image = False
 
             if is_image:
+                if video_only:
+                    try:
+                        tmp_file.unlink()
+                    except Exception:
+                        pass
+                    continue
                 ok = self._image_to_motion_clip(tmp_file, out_mp4, width, height, dur=5.0)
                 if not ok:
                     continue
@@ -543,7 +573,7 @@ class MediaDownloader:
                 shutil.move(str(tmp_file), str(out_mp4))
 
             meta = ffprobe_media(out_mp4)
-            if meta["ok"] and meta["has_video"] and meta["duration"] >= 1.0:
+            if meta["ok"] and meta["has_video"] and meta["duration"] >= 1.2:
                 clips.append(
                     {
                         "clip_id": clip_id,
@@ -551,9 +581,10 @@ class MediaDownloader:
                         "source_url": url,
                         "duration_sec": round(meta["duration"], 2),
                         "is_from_image": is_image,
+                        "clip_role": clip_role,
                     }
                 )
-                print(f"  [MEDIA] Sẵn sàng {clip_id}: {meta['duration']:.1f}s (image={is_image})")
+                print(f"  [MEDIA • {clip_role}] Sẵn sàng {clip_id}: {meta['duration']:.1f}s (image={is_image})")
 
         return clips
 
@@ -747,6 +778,18 @@ def wrap_text_lines(text: str, font: ImageFont.FreeTypeFont, max_width: int, max
     return lines[:3]
 
 
+def create_bottom_gradient_png(out_png: Path, width: int, height: int, max_alpha: int = 175) -> Path:
+    grad_h = max(64, int(height * 0.34))
+    img = Image.new("RGBA", (width, grad_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    for y in range(grad_h):
+        ratio = y / max(1, grad_h - 1)
+        alpha = int(round(max_alpha * (ratio ** 1.45)))
+        draw.line([(0, y), (width, y)], fill=(12, 12, 14, max(0, min(255, alpha))))
+    img.save(out_png)
+    return out_png
+
+
 def create_text_card_png(
     out_png: Path,
     canvas_w: int,
@@ -760,15 +803,15 @@ def create_text_card_png(
     safe_zone: Dict[str, float],
     bg_alpha: int = 235,
     max_words_line: int = 6,
+    style: str = "pill",
 ) -> Path:
     img = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # Khóa chặt tọa độ trong vùng an toàn Reels (Safe Zone)
     left_px = int(canvas_w * (float(safe_zone.get("left_margin_pct", 6)) / 100.0))
-    right_margin_px = int(canvas_w * (float(safe_zone.get("right_margin_pct", 18)) / 100.0))
-    top_min_px = int(canvas_h * (float(safe_zone.get("top_margin_pct", 14)) / 100.0))
-    bottom_max_px = int(canvas_h * (1.0 - float(safe_zone.get("bottom_margin_pct", 28)) / 100.0))
+    right_margin_px = int(canvas_w * (float(safe_zone.get("right_margin_pct", 16)) / 100.0))
+    top_min_px = int(canvas_h * (float(safe_zone.get("top_margin_pct", 13)) / 100.0))
+    bottom_max_px = int(canvas_h * (1.0 - float(safe_zone.get("bottom_margin_pct", 24)) / 100.0))
     safe_w = max(240, canvas_w - left_px - right_margin_px)
 
     try:
@@ -783,12 +826,13 @@ def create_text_card_png(
         img.save(out_png)
         return out_png
 
+    stroke_w = max(3, int(round(font_size * 0.095))) if style == "reels_clean" else 0
     line_metrics = []
     max_line_w = 0
     total_text_h = 0
     line_gap = int(font_size * 0.28)
     for ln in lines:
-        bb = draw.textbbox((0, 0), ln, font=font)
+        bb = draw.textbbox((0, 0), ln, font=font, stroke_width=stroke_w)
         lw, lh = bb[2] - bb[0], bb[3] - bb[1]
         line_metrics.append((ln, lw, lh, bb[1]))
         max_line_w = max(max_line_w, lw)
@@ -798,29 +842,33 @@ def create_text_card_png(
     box_w = min(safe_w, max_line_w + pad_x * 2)
     box_h = total_text_h + pad_y * 2
 
-    # Căn giữa bên trong vùng an toàn (lệch nhẹ sang trái để né cột nút Like/Share bên phải)
     box_x = left_px + (safe_w - box_w) // 2
     target_y = int(canvas_h * (float(y_pct) / 100.0))
     box_y = max(top_min_px, min(target_y, bottom_max_px - box_h))
 
-    radius = int(font_size * 0.42)
-    # Đổ bóng nhẹ cho chiều sâu ấm cúng
-    draw.rounded_rectangle(
-        [box_x + 4, box_y + 6, box_x + box_w + 4, box_y + box_h + 6],
-        radius=radius,
-        fill=(0, 0, 0, 75),
-    )
-    draw.rounded_rectangle(
-        [box_x, box_y, box_x + box_w, box_y + box_h],
-        radius=radius,
-        fill=hex_to_rgba(bg_hex, bg_alpha),
-    )
+    if style != "reels_clean":
+        radius = int(font_size * 0.42)
+        draw.rounded_rectangle(
+            [box_x + 4, box_y + 6, box_x + box_w + 4, box_y + box_h + 6],
+            radius=radius,
+            fill=(0, 0, 0, 85),
+        )
+        draw.rounded_rectangle(
+            [box_x, box_y, box_x + box_w, box_y + box_h],
+            radius=radius,
+            fill=hex_to_rgba(bg_hex, bg_alpha),
+        )
 
     cur_y = box_y + pad_y
     txt_rgba = hex_to_rgba(text_hex, 255)
     for ln, lw, lh, top_offset in line_metrics:
         tx = box_x + (box_w - lw) // 2
-        draw.text((tx, cur_y - top_offset), ln, font=font, fill=txt_rgba)
+        ty = cur_y - top_offset
+        if style == "reels_clean":
+            draw.text((tx + 3, ty + 4), ln, font=font, fill=(0, 0, 0, 155), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 155))
+            draw.text((tx, ty), ln, font=font, fill=txt_rgba, stroke_width=stroke_w, stroke_fill=(18, 18, 22, 255))
+        else:
+            draw.text((tx, ty), ln, font=font, fill=txt_rgba)
         cur_y += lh + line_gap
 
     img.save(out_png)
@@ -865,26 +913,101 @@ class AGAEditor:
         lines.append(json.dumps(agent["output_schema"], ensure_ascii=False))
         return "\n".join(lines), float(agent.get("temperature", 0.25)), agent.get("model_preference", "gemini-2.5-flash")
 
+    def _fetch_niche_broll_clips(
+        self,
+        job: Dict[str, Any],
+        hero_urls: List[str],
+        work_dir: Path,
+        width: int,
+        height: int,
+        max_broll: int = 4,
+    ) -> List[Dict[str, Any]]:
+        """Muon them clip video dong that tu cac san pham khac cung ngach tren kho D1 lam B-Roll."""
+        cur_brief_id = job.get("brief_id")
+        cur_cat = str(job.get("category") or "").upper()
+        hero_set = {str(u).strip() for u in hero_urls if u}
+
+        all_briefs: Dict[int, Dict[str, Any]] = {}
+        for st in ("BRIEFED", "RAW", "SELECTED", "USED"):
+            try:
+                res = self.worker.get("/api/briefs", params={"status": st, "limit": 40})
+                for it in res.get("data", []):
+                    bid = it.get("id")
+                    if bid is not None and int(bid) != int(cur_brief_id or -1):
+                        all_briefs[int(bid)] = it
+            except Exception:
+                continue
+
+        if not all_briefs:
+            return []
+
+        ordered = list(all_briefs.values())
+        random.shuffle(ordered)
+        ordered.sort(
+            key=lambda b: (
+                0 if (cur_cat and str(b.get("category") or "").upper() == cur_cat) else 1,
+                -float(b.get("ai4_score") or 0),
+            )
+        )
+
+        candidate_urls: List[str] = []
+        used_briefs = 0
+        for b in ordered:
+            urls = safe_json_loads(b.get("raw_media_urls_json"), [])
+            picked_from_b = 0
+            for u in urls:
+                u_str = str(u or "").strip()
+                if not u_str or u_str in hero_set or u_str in candidate_urls:
+                    continue
+                if self.downloader._is_likely_image_url(u_str):
+                    continue
+                candidate_urls.append(u_str)
+                picked_from_b += 1
+                if picked_from_b >= 2:
+                    break
+            if picked_from_b > 0:
+                used_briefs += 1
+            if len(candidate_urls) >= max_broll * 3:
+                break
+
+        if not candidate_urls:
+            return []
+
+        broll_clips = self.downloader.fetch_clips(
+            candidate_urls,
+            work_dir,
+            width,
+            height,
+            prefix="broll",
+            max_items=max_broll,
+            video_only=True,
+            clip_role="BROLL_LIFESTYLE",
+        )
+        if broll_clips:
+            print(f"  [B-ROLL POOL] Đã mượn thành công {len(broll_clips)} clip động cùng ngách từ {used_briefs} sản phẩm trên D1!")
+        return broll_clips
+
     def _tag_clips_with_vision(self, clips: List[Dict[str, Any]], work_dir: Path) -> List[Dict[str, Any]]:
         frames_dir = work_dir / "vision_frames"
         frames_dir.mkdir(parents=True, exist_ok=True)
         tagged_all: List[Dict[str, Any]] = []
 
         sys_prompt = (
-            "Bạn là kỹ sư phân tích hình ảnh hậu kỳ nội thất/decor/cây cảnh. "
-            "Nhận các khung hình kèm mốc giây từ 1 video gốc, hãy chia thành các phân đoạn cảnh sạch (mỗi đoạn 1.5-3.5 giây), "
-            "ghi chú ngắn gọn cảnh đang quay gì, có dính logo/chữ nền tảng khác không, và chấm chất lượng thị giác 1-10. "
-            "Chỉ trả về 1 đối tượng JSON thuần: "
-            '{"segments":[{"start_sec":0.0,"end_sec":2.5,"description":"...","shot_mood":"PROBLEM|TRANSFORMATION|DETAIL|COZY_RESULT","has_watermark":false,"quality_score":8}]}'
+            "Bạn là đạo diễn hình ảnh Reels nội thất/decor/cây cảnh. "
+            "Nhận các khung hình kèm mốc giây và vai trò clip (HERO_PRODUCT = đúng sản phẩm bán; BROLL_LIFESTYLE = clip không gian/decor mượn cùng ngách). "
+            "Hãy chia thành các đoạn 1.4-2.5 giây hấp dẫn nhất, tránh đoạn đứng yên nhàm chán hoặc dính logo nền tảng khác. "
+            "Trả về 1 JSON thuần: "
+            '{"segments":[{"start_sec":0.0,"end_sec":2.0,"description":"...","shot_mood":"HOOK_VIBE|PROBLEM|TRANSFORMATION|HERO_DETAIL|COZY_RESULT","has_watermark":false,"quality_score":8}]}'
         )
 
         for clip in clips:
             clip_id = clip["clip_id"]
+            clip_role = clip.get("clip_role", "HERO_PRODUCT")
             dur = float(clip["duration_sec"])
-            step = max(1.5, dur / 6.0)
+            step = max(1.4, dur / 5.0)
             times = []
-            t = 0.2
-            while t < dur - 0.2 and len(times) < 6:
+            t = 0.25
+            while t < dur - 0.2 and len(times) < 5:
                 times.append(round(t, 2))
                 t += step
             if not times:
@@ -893,7 +1016,7 @@ class AGAEditor:
             parts: List[Dict[str, Any]] = [
                 {
                     "text": json.dumps(
-                        {"clip_id": clip_id, "duration_sec": dur, "sampled_timestamps": times},
+                        {"clip_id": clip_id, "clip_role": clip_role, "duration_sec": dur, "sampled_timestamps": times},
                         ensure_ascii=False,
                     )
                 }
@@ -902,19 +1025,8 @@ class AGAEditor:
                 f_jpg = frames_dir / f"{clip_id}_{idx_t}.jpg"
                 run_cmd(
                     [
-                        "ffmpeg",
-                        "-y",
-                        "-ss",
-                        str(ts),
-                        "-i",
-                        clip["path"],
-                        "-vframes",
-                        "1",
-                        "-vf",
-                        "scale=360:-2",
-                        "-q:v",
-                        "5",
-                        str(f_jpg),
+                        "ffmpeg", "-y", "-ss", str(ts), "-i", clip["path"],
+                        "-vframes", "1", "-vf", "scale=360:-2", "-q:v", "5", str(f_jpg),
                     ],
                     check=False,
                     timeout=30,
@@ -935,22 +1047,23 @@ class AGAEditor:
                 segments = [
                     {
                         "start_sec": 0.0,
-                        "end_sec": min(dur, 2.5),
-                        "description": "Cảnh sản phẩm decor thực tế",
-                        "shot_mood": "DETAIL",
+                        "end_sec": min(dur, 2.0),
+                        "description": "Cảnh decor/sản phẩm chuyển động",
+                        "shot_mood": "HOOK_VIBE" if clip_role == "BROLL_LIFESTYLE" else "HERO_DETAIL",
                         "has_watermark": False,
-                        "quality_score": 7,
+                        "quality_score": 8,
                     }
                 ]
 
             tagged_all.append(
                 {
                     "clip_id": clip_id,
+                    "clip_role": clip_role,
                     "duration_sec": dur,
                     "segments": segments,
                 }
             )
-            print(f"  [VISION] Đã gắn thẻ {len(segments)} cảnh cho {clip_id}.")
+            print(f"  [VISION • {clip_role}] Đã gắn thẻ {len(segments)} cảnh cho {clip_id}.")
 
         return tagged_all
 
@@ -961,113 +1074,156 @@ class AGAEditor:
         tts_timestamps: List[Dict[str, Any]],
         total_dur: float,
     ) -> Dict[str, Any]:
-        """Chuẩn hóa & khóa an toàn bản vẽ dựng JSON để FFmpeg không bao giờ lệch khung hoặc hụt giây."""
+        """Chuẩn hóa dựng nhịp nhanh Pro v3: 6s đầu cắt gắt 1.5s, xen kẽ Hero & B-Roll, phụ đề 4-6 từ."""
         clip_map = {c["clip_id"]: c for c in clips}
-        clip_ids = list(clip_map.keys())
-        max_shot = float(self.seed["brand_kit"]["visual_anti_unoriginal"].get("max_static_clip_sec", 2.5))
-        motions = ["zoom_in_slow", "zoom_out_slow", "pan_gentle"]
+        hero_ids = [c["clip_id"] for c in clips if c.get("clip_role", "HERO_PRODUCT") == "HERO_PRODUCT"]
+        broll_ids = [c["clip_id"] for c in clips if c.get("clip_role") == "BROLL_LIFESTYLE"]
+        all_ids = hero_ids + broll_ids
+        if not all_ids:
+            all_ids = list(clip_map.keys())
 
+        motions = ["zoom_in_slow", "pan_gentle", "zoom_out_slow"]
         raw_cuts = edit_spec.get("timeline_cuts") or []
         sanitized: List[Dict[str, Any]] = []
         cursor = 0.0
-        idx_fallback = 0
+        clip_offsets: Dict[str, float] = {cid: 0.0 for cid in all_ids}
+        last_cid = ""
+        hero_cuts = 0
+        broll_cuts = 0
 
-        def add_cut(cid: str, s_start: float, dur_need: float, motion: str) -> None:
-            nonlocal cursor
-            cinfo = clip_map.get(cid) or clip_map[clip_ids[0]]
-            c_dur = float(cinfo["duration_sec"])
-            # Cắt nhỏ nếu đoạn dài quá 2.5 giây (chống nội dung không nguyên bản)
+        def pick_varied_clip(preferred_cid: str) -> str:
+            total_done = hero_cuts + broll_cuts
+            need_hero = bool(hero_ids) and (total_done >= 2 and (hero_cuts / max(1, total_done)) < 0.58)
+
+            pool = hero_ids if need_hero else all_ids
+            if preferred_cid in pool and (preferred_cid != last_cid or len(pool) == 1):
+                return preferred_cid
+            if preferred_cid in clip_map and not need_hero and (preferred_cid != last_cid or len(all_ids) == 1):
+                return preferred_cid
+
+            if total_done == 0 and broll_ids and preferred_cid not in broll_ids:
+                return broll_ids[0]
+
+            candidates = [c for c in pool if c != last_cid] or pool
+            return candidates[total_done % len(candidates)]
+
+        def add_cut(pref_cid: str, s_start: Optional[float], dur_need: float, motion: str) -> None:
+            nonlocal cursor, last_cid, hero_cuts, broll_cuts
             remaining = dur_need
-            local_start = max(0.0, min(s_start, max(0.0, c_dur - 0.8)))
-            sub_idx = 0
-            while remaining > 0.15:
-                seg_d = min(remaining, max_shot)
+            while remaining > 0.18 and cursor < total_dur - 0.04:
+                max_shot = 1.55 if cursor < 6.0 else 2.15
+                cid = pick_varied_clip(pref_cid)
+                cinfo = clip_map[cid]
+                c_dur = float(cinfo["duration_sec"])
+                seg_d = min(remaining, max_shot, total_dur - cursor)
+                if seg_d < 0.35:
+                    break
+
+                local_start = s_start if (s_start is not None and cid == pref_cid) else clip_offsets.get(cid, 0.0)
+                local_start = max(0.0, float(local_start))
                 if local_start + seg_d > c_dur:
                     local_start = 0.0
-                    seg_d = min(seg_d, max(0.6, c_dur - 0.05))
+                    seg_d = min(seg_d, max(0.5, c_dur - 0.05))
+
+                m_eff = motion if motion in ("zoom_in_slow", "zoom_out_slow", "pan_gentle") else motions[len(sanitized) % len(motions)]
                 sanitized.append(
                     {
                         "cut_index": len(sanitized) + 1,
-                        "source_clip_id": cinfo["clip_id"],
+                        "source_clip_id": cid,
                         "source_start_sec": round(local_start, 2),
                         "source_end_sec": round(local_start + seg_d, 2),
                         "timeline_start_sec": round(cursor, 2),
                         "timeline_end_sec": round(cursor + seg_d, 2),
-                        "motion_effect": motion if sub_idx % 2 == 0 else motions[len(sanitized) % len(motions)],
+                        "motion_effect": m_eff,
                     }
                 )
+                clip_offsets[cid] = (local_start + seg_d + 0.35) % max(0.8, c_dur - 0.5)
+                last_cid = cid
+                if cinfo.get("clip_role") == "BROLL_LIFESTYLE":
+                    broll_cuts += 1
+                else:
+                    hero_cuts += 1
                 cursor += seg_d
                 remaining -= seg_d
-                local_start = (local_start + seg_d) % max(0.8, c_dur - 0.5)
-                sub_idx += 1
+                s_start = None
+                pref_cid = ""
+                motion = motions[len(sanitized) % len(motions)]
 
         for rc in raw_cuts:
-            if cursor >= total_dur - 0.05:
+            if cursor >= total_dur - 0.06:
                 break
             cid = str(rc.get("source_clip_id") or "")
-            if cid not in clip_map:
-                cid = clip_ids[idx_fallback % len(clip_ids)]
-                idx_fallback += 1
             t_start = float(rc.get("timeline_start_sec") or cursor)
-            t_end = float(rc.get("timeline_end_sec") or (t_start + 2.2))
-            dur_need = max(0.8, min(t_end - t_start, total_dur - cursor))
-            s_start = float(rc.get("source_start_sec") or 0.0)
+            t_end = float(rc.get("timeline_end_sec") or (t_start + 1.8))
+            dur_need = max(0.9, min(t_end - t_start, total_dur - cursor))
+            s_start = float(rc.get("source_start_sec") or 0.0) if cid in clip_map else None
             motion = str(rc.get("motion_effect") or motions[len(sanitized) % len(motions)])
-            if motion not in ("zoom_in_slow", "zoom_out_slow", "pan_gentle", "static_cut"):
-                motion = "zoom_in_slow"
             add_cut(cid, s_start, dur_need, motion)
 
-        # Bù thêm cảnh nếu timeline vẫn ngắn hơn tổng thời lượng giọng đọc
         while cursor < total_dur - 0.08:
-            cid = clip_ids[idx_fallback % len(clip_ids)]
-            idx_fallback += 1
-            need = min(max_shot, total_dur - cursor)
-            add_cut(cid, 0.0, max(0.4, need), motions[len(sanitized) % len(motions)])
+            max_s = 1.55 if cursor < 6.0 else 2.15
+            add_cut("", None, min(max_s, total_dur - cursor), motions[len(sanitized) % len(motions)])
 
-        # Chuẩn hóa phụ đề theo đúng mốc thời gian thật của giọng đọc
-        subs = edit_spec.get("subtitle_blocks") or []
-        valid_subs = []
-        for sb in subs:
-            txt = str(sb.get("text") or "").strip()
-            st = float(sb.get("start_sec") or 0.0)
-            en = float(sb.get("end_sec") or 0.0)
-            if txt and en > st + 0.2 and st < total_dur:
-                valid_subs.append(
-                    {
-                        "start_sec": round(max(0.0, st), 2),
-                        "end_sec": round(min(total_dur, en), 2),
-                        "text": txt,
-                        "y_pct": float(sb.get("y_pct") or 64),
-                    }
-                )
-        if not valid_subs:
-            for ts in tts_timestamps:
-                txt = ts.get("on_screen_text") or ts.get("text")
-                if txt:
-                    valid_subs.append(
-                        {
-                            "start_sec": ts["start_sec"],
-                            "end_sec": ts["end_sec"],
-                            "text": txt,
-                            "y_pct": 64.0,
-                        }
-                    )
+        def split_snappy_subs(raw_blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            out_blocks: List[Dict[str, Any]] = []
+            for blk in raw_blocks:
+                txt = re.sub(r"\s+", " ", str(blk.get("text") or "")).strip()
+                st = max(0.0, float(blk.get("start_sec") or 0.0))
+                en = min(total_dur, float(blk.get("end_sec") or 0.0))
+                if not txt or en <= st + 0.25 or st >= total_dur:
+                    continue
+                words = txt.split()
+                if len(words) <= 6:
+                    out_blocks.append({"start_sec": round(st, 2), "end_sec": round(en, 2), "text": txt, "y_pct": 68.0})
+                else:
+                    chunks = [words[i : i + 5] for i in range(0, len(words), 5)]
+                    if len(chunks) >= 2 and len(chunks[-1]) <= 2:
+                        chunks[-2].extend(chunks[-1])
+                        chunks.pop()
+                    tot_w = sum(len(c) for c in chunks)
+                    c_cur = st
+                    for ci, ch in enumerate(chunks):
+                        frac = len(ch) / max(1, tot_w)
+                        c_end = en if ci == len(chunks) - 1 else min(en, c_cur + (en - st) * frac)
+                        disp_end = c_end if ci == len(chunks) - 1 else max(c_cur + 0.15, c_end - 0.03)
+                        out_blocks.append(
+                            {
+                                "start_sec": round(c_cur, 2),
+                                "end_sec": round(disp_end, 2),
+                                "text": " ".join(ch),
+                                "y_pct": 68.0,
+                            }
+                        )
+                        c_cur = c_end
+            return out_blocks
+
+        base_subs = []
+        for ts in tts_timestamps:
+            txt = ts.get("text") or ts.get("on_screen_text") or ""
+            if txt:
+                base_subs.append({"start_sec": ts["start_sec"], "end_sec": ts["end_sec"], "text": txt})
+        if not base_subs:
+            base_subs = edit_spec.get("subtitle_blocks") or []
+        valid_subs = split_snappy_subs(base_subs)
 
         hook = edit_spec.get("hook_banner") or {}
-        if not hook.get("text") and tts_timestamps:
-            hook = {
-                "text": tts_timestamps[0].get("on_screen_text") or tts_timestamps[0].get("text", "")[:40],
-                "start_sec": 0.0,
-                "end_sec": min(3.0, total_dur),
-                "y_pct": 17,
-                "bg_hex": self.seed["brand_kit"]["colors"]["bg_box_accent"],
-                "text_hex": self.seed["brand_kit"]["colors"]["text_on_accent"],
-            }
+        hook_text = str(hook.get("text") or "").strip()
+        if not hook_text and tts_timestamps:
+            hook_text = str(tts_timestamps[0].get("on_screen_text") or tts_timestamps[0].get("text", ""))[:42]
+        hook = {
+            "text": hook_text,
+            "start_sec": 0.0,
+            "end_sec": min(3.0, total_dur),
+            "y_pct": 15.0,
+            "bg_hex": hook.get("bg_hex") or self.seed["brand_kit"]["colors"]["bg_box_accent"],
+            "text_hex": hook.get("text_hex") or self.seed["brand_kit"]["colors"]["text_on_accent"],
+        }
 
+        print(f"  [PRO V3 MIX] {len(sanitized)} cuts (Hero={hero_cuts}, B-Roll={broll_cuts}) | {len(valid_subs)} cụm phụ đề nhanh")
         return {
             "render_profile": self.render_profile,
             "total_duration_sec": round(total_dur, 2),
-            "color_grade_preset": edit_spec.get("color_grade_preset") or "warm_cozy_soft",
+            "color_grade_preset": "warm_bright_pro",
             "bgm_mood": edit_spec.get("bgm_mood") or "lofi_warm_acoustic",
             "bgm_volume_db": float(edit_spec.get("bgm_volume_db") or -20),
             "hook_banner": hook,
@@ -1100,8 +1256,11 @@ class AGAEditor:
         cuts_dir.mkdir(parents=True, exist_ok=True)
         scale_factor = width / 1080.0
 
-        # Bước 1: Dựng từng cut riêng biệt (zoom/pan + chỉnh màu ấm + làm nét nhẹ)
-        color_filter = "eq=contrast=1.04:brightness=0.015:saturation=1.07,colorbalance=rs=0.035:gs=0.01:bs=-0.025,unsharp=5:5:0.5:5:5:0.0"
+        color_filter = (
+            "eq=contrast=1.07:brightness=0.015:saturation=1.14,"
+            "colorbalance=rs=0.03:gs=0.01:bs=-0.02,"
+            "unsharp=5:5:0.75:5:5:0.0"
+        )
         seg_paths: List[Path] = []
 
         for cut in spec["timeline_cuts"]:
@@ -1116,15 +1275,17 @@ class AGAEditor:
             if motion == "zoom_in_slow":
                 motion_vf = (
                     f"{base_vf},"
-                    f"zoompan=z='min(1+0.0010*on,1.07)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}"
+                    f"zoompan=z='min(1+0.0018*on,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}"
                 )
             elif motion == "zoom_out_slow":
                 motion_vf = (
                     f"{base_vf},"
-                    f"zoompan=z='max(1.07-0.0010*on,1.0)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}"
+                    f"zoompan=z='max(1.10-0.0018*on,1.0)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={width}x{height}:fps={fps}"
                 )
             elif motion == "pan_gentle":
-                pw, ph = int(width * 1.06), int(height * 1.06)
+                pw, ph = int(width * 1.10), int(height * 1.10)
+                pw -= pw % 2
+                ph -= ph % 2
                 motion_vf = (
                     f"fps={fps},scale={pw}:{ph}:force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={pw}:{ph},"
@@ -1136,63 +1297,31 @@ class AGAEditor:
             full_vf = f"{motion_vf},{color_filter},setsar=1"
             run_cmd(
                 [
-                    "ffmpeg",
-                    "-y",
-                    "-ss",
-                    f"{ss:.2f}",
-                    "-t",
-                    f"{dur:.2f}",
-                    "-i",
-                    src_path,
-                    "-vf",
-                    full_vf,
-                    "-r",
-                    str(fps),
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-crf",
-                    "19",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-an",
+                    "ffmpeg", "-y", "-ss", f"{ss:.2f}", "-t", f"{dur:.2f}", "-i", src_path,
+                    "-vf", full_vf, "-r", str(fps),
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
                     str(seg_out),
                 ],
                 timeout=120,
             )
             seg_paths.append(seg_out)
 
-        # Bước 2: Ghép nối các cut thành video nền liền mạch
         concat_txt = cuts_dir / "concat_video.txt"
         concat_txt.write_text(
             "\n".join(f"file '{p.resolve().as_posix()}'" for p in seg_paths),
             encoding="utf-8",
         )
         base_video = work_dir / "base_concat.mp4"
-        run_cmd(
-            [
-                "ffmpeg",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "0",
-                "-i",
-                str(concat_txt),
-                "-c",
-                "copy",
-                str(base_video),
-            ]
-        )
+        run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(base_video)])
 
-        # Bước 3: Tạo lớp đồ họa PNG (Hook Banner + Phụ đề) chuẩn Safe Zone
         ov_dir = work_dir / "overlays"
         ov_dir.mkdir(parents=True, exist_ok=True)
         bk = self.seed["brand_kit"]
         safe_zone = bk["reels_safe_zone_pct"]
         typo = bk["typography"]
         colors = bk["colors"]
+
+        grad_png = create_bottom_gradient_png(ov_dir / "bottom_grad.png", width, height, max_alpha=175)
         overlays: List[Tuple[Path, float, float]] = []
 
         hook = spec.get("hook_banner") or {}
@@ -1203,14 +1332,15 @@ class AGAEditor:
                 canvas_w=width,
                 canvas_h=height,
                 text=str(hook["text"]),
-                y_pct=float(hook.get("y_pct", 17)),
+                y_pct=float(hook.get("y_pct", 15)),
                 bg_hex=str(hook.get("bg_hex") or colors["bg_box_accent"]),
                 text_hex=str(hook.get("text_hex") or colors["text_on_accent"]),
                 font_path=self.font_path,
-                font_size=int(typo.get("hook_font_size_1080p", 64) * scale_factor),
+                font_size=int(typo.get("hook_font_size_1080p", 62) * scale_factor),
                 safe_zone=safe_zone,
                 bg_alpha=242,
-                max_words_line=int(typo.get("max_words_per_caption_line", 6)),
+                max_words_line=5,
+                style="pill",
             )
             overlays.append((h_png, float(hook.get("start_sec", 0.0)), float(hook.get("end_sec", 3.0))))
 
@@ -1221,31 +1351,37 @@ class AGAEditor:
                 canvas_w=width,
                 canvas_h=height,
                 text=str(sb["text"]),
-                y_pct=float(sb.get("y_pct", 64)),
-                bg_hex=colors["bg_box_primary"],
-                text_hex=colors["text_primary"],
+                y_pct=float(sb.get("y_pct", 68)),
+                bg_hex="#000000",
+                text_hex="#FFFFFF",
                 font_path=self.font_path,
-                font_size=int(typo.get("subtitle_font_size_1080p", 48) * scale_factor),
+                font_size=int(54 * scale_factor),
                 safe_zone=safe_zone,
-                bg_alpha=225,
-                max_words_line=int(typo.get("max_words_per_caption_line", 6)),
+                bg_alpha=0,
+                max_words_line=5,
+                style="reels_clean",
             )
             overlays.append((s_png, float(sb["start_sec"]), float(sb["end_sec"])))
 
-        # Bước 4: Hòa trộn âm thanh (Voiceover + BGM -20dB nếu có) & xuất MP4 xóa sạch metadata
         bgm_path = self._pick_bgm_file(spec.get("bgm_mood", "lofi_warm_acoustic"))
         cmd = ["ffmpeg", "-y", "-i", str(base_video), "-i", str(voiceover_wav)]
+        next_idx = 2
         bgm_input_idx = None
         if bgm_path:
             cmd += ["-stream_loop", "-1", "-i", str(bgm_path)]
-            bgm_input_idx = 2
+            bgm_input_idx = next_idx
+            next_idx += 1
 
-        ov_start_idx = 3 if bgm_path else 2
+        grad_idx = next_idx
+        cmd += ["-i", str(grad_png)]
+        next_idx += 1
+
+        ov_start_idx = next_idx
         for png_path, _, _ in overlays:
             cmd += ["-i", str(png_path)]
 
-        filter_lines: List[str] = []
-        v_cur = "[0:v]"
+        filter_lines: List[str] = [f"[0:v][{grad_idx}:v]overlay=0:H-h[vgrad]"]
+        v_cur = "[vgrad]"
         for idx_o, (_, st, en) in enumerate(overlays):
             in_lbl = f"[{ov_start_idx + idx_o}:v]"
             out_lbl = f"[v{idx_o + 1}]"
@@ -1265,32 +1401,14 @@ class AGAEditor:
             a_map = "1:a"
 
         total_dur = float(spec["total_duration_sec"])
-        if filter_lines:
-            fc_script = work_dir / "filter_complex.txt"
-            fc_script.write_text(";\n".join(filter_lines), encoding="utf-8")
-            cmd += ["-filter_complex_script", str(fc_script), "-map", v_cur, "-map", a_map]
-        else:
-            cmd += ["-map", "0:v", "-map", "1:a"]
-
+        fc_script = work_dir / "filter_complex.txt"
+        fc_script.write_text(";\n".join(filter_lines), encoding="utf-8")
         cmd += [
-            "-t",
-            f"{total_dur:.2f}",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "medium",
-            "-crf",
-            "18",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            "-map_metadata",
-            "-1",
+            "-filter_complex_script", str(fc_script),
+            "-map", v_cur, "-map", a_map,
+            "-t", f"{total_dur:.2f}",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-map_metadata", "-1",
             str(final_mp4),
         ]
         run_cmd(cmd, timeout=300)
@@ -1378,13 +1496,17 @@ class AGAEditor:
         with tempfile.TemporaryDirectory(prefix=f"aga_job_{job_id}_") as tmp:
             work_dir = Path(tmp)
 
-            # 1. Tải kho tư liệu thật
-            clips = self.downloader.fetch_clips(raw_media, work_dir, width, height)
-            # UPGRADE_V2_DROP_STATIC: Uu tien 100% clip video dong neu da du >= 12 giay
-            _real_clips = [c for c in clips if not (c.get('is_image') if isinstance(c, dict) else getattr(c, 'is_image', False))]
-            _real_dur = sum(float((c.get('duration') if isinstance(c, dict) else getattr(c, 'duration', 0)) or 0) for c in _real_clips)
-            if len(_real_clips) >= 2 and _real_dur >= 12.0 and len(_real_clips) < len(clips):
-                print(f'  [MEDIA FILTER] Đã đủ {_real_dur:.1f}s video động thật ({len(_real_clips)} clip) -> loại bỏ {len(clips) - len(_real_clips)} ảnh tĩnh Shopee!')
+            # 1. Tải kho tư liệu sản phẩm chính (HERO) + Mượn thêm B-Roll động cùng ngách từ kho D1
+            hero_clips = self.downloader.fetch_clips(raw_media, work_dir, width, height, prefix="hero", max_items=6, clip_role="HERO_PRODUCT")
+            broll_clips = self._fetch_niche_broll_clips(job, raw_media, work_dir, width, height, max_broll=4)
+            clips = hero_clips + broll_clips
+
+            # PRO V3 FILTER: Chỉ loại ảnh tĩnh Shopee khi SP chính có >= 1 video thật và tổng video thật >= 10s
+            _hero_real = [c for c in hero_clips if not c.get("is_from_image", False)]
+            _real_clips = [c for c in clips if not c.get("is_from_image", False)]
+            _real_dur = sum(float(c.get("duration_sec") or 0.0) for c in _real_clips)
+            if len(_hero_real) >= 1 and len(_real_clips) >= 2 and _real_dur >= 10.0 and len(_real_clips) < len(clips):
+                print(f"  [MEDIA FILTER V3] Đã đủ {_real_dur:.1f}s video động thật (có {len(_hero_real)} clip SP chính) -> loại bỏ {len(clips) - len(_real_clips)} ảnh tĩnh Shopee!")
                 clips = _real_clips
             if not clips:
                 raise RuntimeError(f"Job #{job_id}: Không tải được clip/ảnh hợp lệ nào từ {len(raw_media)} link.")
@@ -1392,7 +1514,7 @@ class AGAEditor:
             # 2. Gemini Vision gắn thẻ cảnh
             scene_tags = self._tag_clips_with_vision(clips, work_dir)
 
-            # 3. Tạo giọng đọc Edge-TTS kèm mốc giây
+            # 3. Tạo giọng đọc TTS v3 (Leda trẻ trung) kèm mốc giây
             voiceover_wav, tts_timestamps, total_dur = synthesize_scene_voiceover(
                 scenes, self.seed["brand_kit"]["audio"], work_dir
             )
@@ -1412,7 +1534,7 @@ class AGAEditor:
                     },
                 )
 
-            # 4. AI 2 lập bản vẽ dựng JSON (có quyền phủ quyết Veto)
+            # 4. AI 2 lập bản vẽ dựng JSON
             playbook_ai2 = self.worker.get("/api/playbook", params={"target_ai": "AI2"}).get("data", [])
             sys_ai2, temp_ai2, model_ai2 = self._build_ai2_prompt()
             ai2_input = {
@@ -1437,7 +1559,6 @@ class AGAEditor:
                 preferred_model=model_ai2,
             )
 
-            # Xử lý quyền phủ quyết của AI 2
             if str(raw_spec.get("decision", "")).upper() == "VETO_BACK_TO_AI1":
                 reason = raw_spec.get("veto_reason") or "AI 2 phủ quyết do lời thoại quá dài hoặc thiếu cảnh khớp."
                 print(f"  [AI 2 VETO] {reason}")
@@ -1453,7 +1574,6 @@ class AGAEditor:
                     self.worker.notify("URGENT", f"⚠️ AI 2 PHỦ QUYẾT JOB #{job_id} ({title})\n• Lý do: {reason}")
                 return False
 
-            # Chuẩn hóa bản vẽ dựng để FFmpeg chạy không lỗi
             clean_spec = self._normalize_edit_spec(raw_spec, clips, tts_timestamps, total_dur)
             print(
                 f"  [AI 2 PLAN] {len(clean_spec['timeline_cuts'])} cuts | "
@@ -1474,7 +1594,6 @@ class AGAEditor:
             qa_status, qa_notes = self._run_visual_qa(final_mp4, work_dir)
             print(f"  [VISUAL QA] {qa_status}: {qa_notes}")
 
-            # Lưu file metadata đi kèm cho Phần 6 (aga_publisher.py) đọc ngay
             meta_sidecar = self.output_dir / f"job_{job_id}.json"
             meta_sidecar.write_text(
                 json.dumps(

@@ -75,7 +75,8 @@
         "   - Khi nhận phản biện từ AI 3 (critic_feedback) hoặc báo lỗi thời lượng từ AI 2 (timing_feedback), bắt buộc xử lý triệt để từng điểm bị chê trong bản sửa mới.",
         "[UPGRADE_V2] CẤM VĂN MẪU QUẢNG CÁO: Tuyệt đối cấm các câu sáo rỗng kiểu 'chỉ tốn vài chục cành', 'có ngay góc xanh giải tỏa áp lực', 'sản phẩm tuyệt vời', 'đừng bỏ lỡ'. Viết giọng đời thường, thẳng thắn như người thật chia sẻ kinh nghiệm thực tế.",
         "[UPGRADE_V2] NHỊP CÂU CẮT GẮT: Mỗi câu thoại voiceover TỐI ĐA 10 TỪ để TTS đọc có nhịp thở tự nhiên và cắt cảnh dồn dập (1.8-2.6 giây/cảnh).",
-        "[UPGRADE_V2] HOOK 3 GIÂY ĐẦU PHẢI GẮT: Mở đầu bằng cảnh báo lỗi sai thường gặp từ review 1-3 sao, sự thật bất ngờ, hoặc so sánh Trước-Sau rõ rệt khiến người xem phải dừng lướt."
+        "[UPGRADE_V2] HOOK 3 GIÂY ĐẦU PHẢI GẮT: Mở đầu bằng cảnh báo lỗi sai thường gặp từ review 1-3 sao, sự thật bất ngờ, hoặc so sánh Trước-Sau rõ rệt khiến người xem phải dừng lướt.",
+        "[PRO_V3] TÔNG GIỌNG TRẺ TRUNG & CẤU TRÚC 4 NHỊP (18-24s): Viết 6-7 cảnh cực gọn, mỗi cảnh tối đa 9-10 từ. Nhịp 1 (0-2.5s): Hook chạm lỗi sai thực tế hoặc sự thật bất ngờ; Nhịp 2: Nỗi đau thật từ review; Nhịp 3: So sánh/chi tiết ăn tiền nhất khi đặt vào phòng; Nhịp 4: Chốt tự nhiên, tuyệt đối không rao bán sáo rỗng."
       ],
       "output_schema": {
         "decision": "READY_FOR_CRITIC | VETO_BRIEF",
@@ -136,7 +137,8 @@
         "4. Đồng bộ nhận diện: Chỉ sử dụng bảng màu Brand Kit (#F8F5F0 nền kem, #2F4F4F xanh rêu, #1F2421 chữ đậm, #D4A373 điểm nhấn ấm), áp bộ lọc màu 'warm_cozy_soft' để mọi clip từ nhiều nguồn trông liền mạch như quay cùng một buổi.",
         "5. Âm thanh sạch: Chọn 1 bgm_mood phù hợp và giữ bgm_volume_db = -20 dưới lớp giọng đọc chính.",
         "6. QUYỀN PHỦ QUYẾT (VETO): Nếu kho clip không đủ cảnh sạch khớp kịch bản, hoặc lời thoại quá dài gây tốc độ đọc > 3.5 từ/giây -> trả decision = 'VETO_BACK_TO_AI1' kèm chi tiết lỗi để AI 1 rút gọn hoặc AI 5 bổ sung clip.",
-        "[UPGRADE_V2] ƯU TIÊN CẢNH ĐỘNG THẬT: Luôn ưu tiên tuyệt đối clip video chuyển động thật (image=False), hạn chế tối đa chèn ảnh tĩnh bán hàng. Chia nhịp cắt 1.6-2.5 giây/cảnh, mở đầu bằng góc quay không gian hoặc thao tác tay thật."
+        "[UPGRADE_V2] ƯU TIÊN CẢNH ĐỘNG THẬT: Luôn ưu tiên tuyệt đối clip video chuyển động thật (image=False), hạn chế tối đa chèn ảnh tĩnh bán hàng. Chia nhịp cắt 1.6-2.5 giây/cảnh, mở đầu bằng góc quay không gian hoặc thao tác tay thật.",
+        "[PRO_V3] PHỐI CẢNH HERO + B-ROLL: Hệ thống cung cấp cả clip HERO_PRODUCT (đúng sản phẩm bán) và BROLL_LIFESTYLE (clip không gian mượn cùng ngách). Hãy mở đầu 0-3s bằng cảnh chuyển động đẹp nhất (B-Roll không gian hoặc thao tác tay), dành ít nhất 55% thời lượng giữa cho HERO_PRODUCT, cắt nhịp 1.4-2.1s/cảnh và KHÔNG lặp 1 clip 2 lần liên tiếp."
       ],
       "output_schema": {
         "decision": "READY_TO_RENDER | VETO_BACK_TO_AI1",

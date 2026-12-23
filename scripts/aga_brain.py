@@ -468,10 +468,22 @@ class AGABrain:
                 self.worker.notify("URGENT", f"📦 CẢNH BÁO CẠN KHO NGUYÊN LIỆU!\n• Kho đệm chỉ còn {total_ready} sản phẩm.\n• Hãy mở PC chạy AI 5 trong 20 phút để nạp thêm kho 7-14 ngày.")
 
         # 2. Chạy AI 4 phân tích tối đa 5 brief RAW
-        self._run_ai4_batch(limit=5)
+        self._run_ai4_batch(limit=8)
 
         # 3. Kiểm tra hàng đợi video đang chờ dựng/đăng để không sản xuất tồn đọng
         queued_jobs = self.worker.get("/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": 20}).get("data", [])
+        v3_queued = []
+        for qj in queued_jobs:
+            if str(qj.get("tts_engine") or "") != "gemini_v3_pro":
+                jid_old = qj["id"]
+                print(f"[UPGRADE V3] Hủy Job nháp cũ #{jid_old} để 4 AI tạo kịch bản Pro v3 mới hoàn toàn.")
+                try:
+                    self.worker.patch(f"/api/video-jobs/{jid_old}", {"status": "FAILED", "error_message": "Archived by Pro v3 upgrade"})
+                except Exception as exc:
+                    print(f"  [WARN] Không hủy được Job cũ #{jid_old}: {exc}")
+            else:
+                v3_queued.append(qj)
+        queued_jobs = v3_queued
         rendered_jobs = self.worker.get("/api/video-jobs", params={"status": "RENDERED", "page_id": self.page_id, "limit": 20}).get("data", [])
         pending_pipeline = len(queued_jobs) + len(rendered_jobs)
         slots_to_create = max(0, daily_limit - pending_pipeline)
@@ -566,14 +578,34 @@ class AGABrain:
         return "AFFILIATE" if current_aff_ratio < target_aff_ratio else "KEO_FOLLOW"
 
     def _select_brief(self, desired_type: str) -> Optional[Dict[str, Any]]:
-        # Ưu tiên đúng loại content_type trước, nếu không có thì lấy brief BRIEFED điểm cao nhất (AI 1 tự đổi góc kể chuyện)
-        res = self.worker.get("/api/briefs", params={"status": "BRIEFED", "content_type": desired_type, "limit": 5})
+        def _score_brief(b: Dict[str, Any]) -> float:
+            media = safe_json_loads(b.get("raw_media_urls_json"), [])
+            video_cnt = 0
+            for u in media:
+                low = str(u or "").lower().split("?")[0]
+                is_img = any(low.endswith(e) for e in (".jpg", ".jpeg", ".png", ".webp", ".gif", "_tn")) or "img.susercontent.com" in low
+                if low and not is_img:
+                    video_cnt += 1
+            aff = str(b.get("affiliate_url") or "")
+            has_aff = ("s.shopee.vn" in aff) or ("shp.ee" in aff) or ("shope.ee" in aff)
+            sc = float(b.get("ai4_score") or 7.5) * 5.0
+            if video_cnt > 0:
+                sc += 100.0 + min(3, video_cnt) * 15.0
+            if has_aff:
+                sc += 40.0
+            return sc
+
+        res = self.worker.get("/api/briefs", params={"status": "BRIEFED", "content_type": desired_type, "limit": 20})
         items = [x for x in res.get("data", []) if int(x.get("in_stock", 1)) == 1]
         if items:
+            items.sort(key=_score_brief, reverse=True)
             return items[0]
-        res_any = self.worker.get("/api/briefs", params={"status": "BRIEFED", "limit": 5})
+        res_any = self.worker.get("/api/briefs", params={"status": "BRIEFED", "limit": 20})
         items_any = [x for x in res_any.get("data", []) if int(x.get("in_stock", 1)) == 1]
-        return items_any[0] if items_any else None
+        if items_any:
+            items_any.sort(key=_score_brief, reverse=True)
+            return items_any[0]
+        return None
 
     def _produce_one_script_with_critic(self, page_state: Dict[str, Any], desired_type: str, is_experiment: bool) -> bool:
         brief = self._select_brief(desired_type)
@@ -648,10 +680,12 @@ class AGABrain:
 
             c_decision = str(critic_data.get("decision") or "REVISE").upper()
             c_score = float(critic_data.get("overall_score") or 0)
+            if c_score < 8.5 and c_decision == "PASS":
+                c_decision = "REVISE"
             safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link
             print(f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | Điểm: {c_score}/10 | An toàn: {safety_ok}")
 
-            if c_decision == "PASS" and safety_ok and c_score >= 8.0:
+            if c_decision == "PASS" and safety_ok and c_score >= 8.5:
                 saved = self._save_script_and_enqueue_job(brief, script_data, critic_data, desired_type, rev, status="APPROVED")
                 print(f"  -> [APPROVED] Đã lưu Script #{saved['script_id']} và tạo Video Job #{saved['job_id']} (QUEUED).")
                 return True
@@ -731,7 +765,7 @@ class AGABrain:
             "script_id": script_id,
             "brief_id": brief["id"],
             "page_id": self.page_id,
-            "tts_engine": self.seed["brand_kit"]["audio"]["primary_tts_engine"],
+            "tts_engine": "gemini_v3_pro",
             "affiliate_url": aff_url,
             "status": "QUEUED",
         })
