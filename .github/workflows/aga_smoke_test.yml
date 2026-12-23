@@ -1,0 +1,69 @@
+name: "AGA 0 - Smoke Test & System Diagnostic (1-Click)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_ai_loop:
+        description: "Chạy thử vòng AI 4 -> AI 1 -> AI 3 (không làm bẩn D1)"
+        required: true
+        default: true
+        type: boolean
+      render_preview:
+        description: "Xuất video mẫu smoke_preview.mp4 kiểm tra font, giọng đọc & Safe Zone"
+        required: true
+        default: true
+        type: boolean
+      send_telegram:
+        description: "Gửi bảng kết quả về Telegram"
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  smoke_test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
+      AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+      META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      DL_SERVER_URL: ${{ secrets.DL_SERVER_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -y && sudo apt-get install -y ffmpeg
+          fi
+          pip install requests edge-tts Pillow
+
+      - name: Run AI Group Action Smoke Test
+        run: |
+          FLAGS=""
+          if [ "${{ github.event.inputs.test_ai_loop }}" = "true" ]; then FLAGS="$FLAGS --test-ai-loop"; fi
+          if [ "${{ github.event.inputs.render_preview }}" = "true" ]; then FLAGS="$FLAGS --render-preview"; fi
+          if [ "${{ github.event.inputs.send_telegram }}" = "true" ]; then FLAGS="$FLAGS --send-telegram"; fi
+          python scripts/aga_smoke_test.py --output-dir out $FLAGS
+
+      - name: Upload smoke_preview.mp4 artifact
+        if: always() && github.event.inputs.render_preview == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: aga-smoke-preview
+          path: out/smoke_preview.mp4
+          if-no-files-found: ignore
+          retention-days: 3
