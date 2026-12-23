@@ -381,27 +381,32 @@ def run_in_memory_ai_loop(
     api_key: str,
     model: str,
 ) -> Dict[str, Any]:
-    if not api_key or not prompts:
+    import time
+    import aga_brain
+
+    all_keys = os.environ.get("GEMINI_API_KEYS", "").strip() or api_key
+    if not all_keys or not prompts:
         report.add("Vòng thử AI 4 -> AI 1 -> AI 3", "FAIL", "Bỏ qua vì chưa có Gemini API key hợp lệ.")
         return {}
+
+    rotator = aga_brain.GeminiRotator(all_keys)
 
     def call_gemini(agent_key: str, payload: dict, mode_key: str = "") -> Dict[str, Any]:
         g_rules = prompts.get("global_rules", [])
         ag = prompts["agents"][agent_key]
         cfg = ag["modes"][mode_key] if mode_key else ag
-        sys_txt = "\n".join(g_rules + [""] + cfg["system_prompt"] + ["\nOUTPUT JSON SCHEMA:", json.dumps(cfg["output_schema"], ensure_ascii=False)])
-        resp = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            params={"key": api_key},
-            json={
-                "systemInstruction": {"parts": [{"text": sys_txt}]},
-                "contents": [{"role": "user", "parts": [{"text": json.dumps(payload, ensure_ascii=False)}]}],
-                "generationConfig": {"temperature": float(cfg.get("temperature", 0.4)), "responseMimeType": "application/json"},
-            },
-            timeout=60,
+        sys_txt = "\n".join(
+            g_rules
+            + [""]
+            + cfg["system_prompt"]
+            + ["\nOUTPUT JSON SCHEMA:", json.dumps(cfg["output_schema"], ensure_ascii=False)]
         )
-        resp.raise_for_status()
-        return safe_json_loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"])
+        return rotator.call_json(
+            sys_txt,
+            payload,
+            temperature=float(cfg.get("temperature", 0.4)),
+            preferred_model=model or "gemini-3.5-flash-lite",
+        )
 
     sample_product = {
         "product_name": "Bàn làm việc gỗ sồi tự nhiên chân sắt sơn tĩnh điện 120x60cm",
@@ -422,6 +427,7 @@ def run_in_memory_ai_loop(
         ai4_res = call_gemini("ai4_market_hunter", {"active_playbook_rules": [], "raw_product_data": sample_product})
         assert ai4_res.get("decision") == "APPROVED", f"AI 4 trả về {ai4_res.get('decision')}"
         print(f"    -> AI 4 OK: Điểm {ai4_res.get('ai4_score')}/10 | Nỗi đau: {len(ai4_res.get('target_pain_points') or [])}")
+        time.sleep(1.5)
 
         ai1_res = call_gemini(
             "ai1_content_director",
@@ -439,6 +445,7 @@ def run_in_memory_ai_loop(
         )
         assert isinstance(ai1_res.get("scenes"), list) and len(ai1_res["scenes"]) >= 2, "AI 1 thiếu scenes"
         print(f"    -> AI 1 OK: '{ai1_res.get('title_internal')}' ({len(ai1_res['scenes'])} cảnh)")
+        time.sleep(1.5)
 
         ai3_res = call_gemini(
             "ai3_ops_growth",
@@ -458,7 +465,8 @@ def run_in_memory_ai_loop(
         )
         return ai1_res
     except Exception as exc:
-        report.add("Vòng thử AI 4 -> AI 1 -> AI 3", "FAIL", f"Lỗi chạy thử vòng AI: {exc}")
+        safe_err = re.sub(r"key=[^&\s']+", "key=***", str(exc))
+        report.add("Vòng thử AI 4 -> AI 1 -> AI 3", "FAIL", f"Lỗi chạy thử vòng AI: {safe_err}")
         return {}
 
 
