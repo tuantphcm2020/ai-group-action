@@ -62,7 +62,7 @@ jobs:
             sudo apt-get update -y && sudo apt-get install -y ffmpeg
           fi
           python -m pip install --upgrade pip
-          pip install requests edge-tts Pillow yt-dlp
+          pip install requests edge-tts Pillow yt-dlp gTTS
 
       - name: Step 1 - AI Brain (AI 4 -> AI 1 <-> AI 3)
         run: python scripts/aga_brain.py --mode daily
