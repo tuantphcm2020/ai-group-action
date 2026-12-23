@@ -1,0 +1,105 @@
+name: "AGA Fix - Send Preview MP4 To Telegram"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch_tg_video:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Enable Telegram sendVideo for Smoke Test and Dry-Run Preview
+        run: |
+          python3 - << 'EOF'
+          import pathlib, py_compile, re
+
+          # 1. Nang cap scripts/aga_smoke_test.py gui smoke_preview.mp4 qua Telegram
+          p_sm = pathlib.Path("scripts/aga_smoke_test.py")
+          t_sm = p_sm.read_text(encoding="utf-8")
+          if "sendVideo" not in t_sm:
+              snippet_sm = '''    tg_chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+              preview_mp4 = Path(args.output_dir) / "smoke_preview.mp4"
+              if args.send_telegram and args.render_preview and tg_token and tg_chat_id and preview_mp4.exists():
+                  try:
+                      tg_api = "https" "://api.telegram.org"
+                      with preview_mp4.open("rb") as vf:
+                          rv = requests.post(
+                              f"{tg_api}/bot{tg_token}/sendVideo",
+                              data={
+                                  "chat_id": tg_chat_id,
+                                  "caption": "🎬 Video mẫu Smoke Test (1080x1920 Safe Zone + TTS) — AI Group Action",
+                                  "supports_streaming": "true",
+                              },
+                              files={"video": (preview_mp4.name, vf, "video/mp4")},
+                              timeout=120,
+                          )
+                      if rv.ok and (rv.json() or {}).get("ok"):
+                          print("[OK] Đã gửi file smoke_preview.mp4 trực tiếp về Telegram.")
+                      else:
+                          print(f"[WARN] Telegram sendVideo lỗi: {rv.text[:180]}")
+                  except Exception as exc:
+                      print(f"[WARN] Không gửi được smoke_preview.mp4 về Telegram: {exc}")
+
+              if report.has_failure():'''
+              # Chuan hoa thut le 4 dau cach
+              snippet_sm = "\n".join(line[4:] if line.startswith("    ") else line for line in snippet_sm.splitlines())
+              snippet_sm = "\n".join(("    " + line if line.strip() else "") for line in snippet_sm.splitlines())
+              assert "    if report.has_failure():" in t_sm, "Khong tim thay diem chen trong aga_smoke_test.py"
+              t_sm = t_sm.replace("    if report.has_failure():", snippet_sm, 1)
+              p_sm.write_text(t_sm, encoding="utf-8")
+              py_compile.compile(str(p_sm), doraise=True)
+              print("[OK] Da nang cap scripts/aga_smoke_test.py gui MP4 qua Telegram.")
+
+          # 2. Nang cap scripts/aga_publisher.py gui video that khi chay dry_run=true
+          p_pub = pathlib.Path("scripts/aga_publisher.py")
+          t_pub = p_pub.read_text(encoding="utf-8")
+          if "sendVideo" not in t_pub:
+              pat = re.compile(
+                  r'(?P<ind>[ \t]+)if dry_run:\n[ \t]+print\(f"  -> \[DRY-RUN\][^\n]+\n[ \t]+continue'
+              )
+              def repl(m):
+                  ind = m.group("ind")
+                  return (
+                      f'{ind}if dry_run:\n'
+                      f'{ind}    print(f"  -> [DRY-RUN] Bỏ qua gọi Meta API cho {{vpath.name}}.")\n'
+                      f'{ind}    tg_tok = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()\n'
+                      f'{ind}    tg_cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip()\n'
+                      f'{ind}    if tg_tok and tg_cid and vpath.exists():\n'
+                      f'{ind}        try:\n'
+                      f'{ind}            tg_api = "https" "://api.telegram.org"\n'
+                      f'{ind}            cap = f"🎬 [DRY-RUN PREVIEW] Job #{{jid}} | {{content_type}}\\n{{title}}\\n\\n{{description[:600]}}"\n'
+                      f'{ind}            with vpath.open("rb") as vf:\n'
+                      f'{ind}                rv = requests.post(\n'
+                      f'{ind}                    f"{{tg_api}}/bot{{tg_tok}}/sendVideo",\n'
+                      f'{ind}                    data={{"chat_id": tg_cid, "caption": cap[:1000], "supports_streaming": "true"}},\n'
+                      f'{ind}                    files={{"video": (vpath.name, vf, "video/mp4")}},\n'
+                      f'{ind}                    timeout=120,\n'
+                      f'{ind}                )\n'
+                      f'{ind}            print(f"  -> [DRY-RUN] Đã gửi video preview về Telegram (ok={{rv.ok}}).")\n'
+                      f'{ind}        except Exception as exc:\n'
+                      f'{ind}            print(f"  -> [WARN] Không gửi được video dry-run qua Telegram: {{exc}}")\n'
+                      f'{ind}    continue'
+                  )
+              t_pub2, n = pat.subn(repl, t_pub, count=1)
+              assert n == 1, "Khong tim thay khoi dry_run trong aga_publisher.py"
+              p_pub.write_text(t_pub2, encoding="utf-8")
+              py_compile.compile(str(p_pub), doraise=True)
+              print("[OK] Da nang cap scripts/aga_publisher.py gui video dry-run qua Telegram.")
+          EOF
+
+      - name: Commit & Push
+        run: |
+          git config user.name "AGA AutoFix"
+          git config user.email "actions@github.com"
+          git add scripts/aga_smoke_test.py scripts/aga_publisher.py
+          if git diff --cached --quiet; then
+            echo "Khong co thay doi moi."
+          else
+            git commit -m "Send preview MP4 directly to Telegram in smoke test and dry-run"
+            git push
+          fi
