@@ -523,7 +523,6 @@ def synthesize_scene_voiceover(
     rate = brand_audio.get("speech_rate", "+6%")
     pause_sec = 0.16
 
-    # Tạo file khoảng lặng ngắn giữa các cảnh
     silence_wav = tts_dir / "silence.wav"
     run_cmd(
         [
@@ -549,23 +548,47 @@ def synthesize_scene_voiceover(
         text = str(sc.get("voiceover") or "").strip()
         if not text:
             continue
+        if i > 1:
+            time.sleep(0.8)  # Giãn nhịp tránh Microsoft ngắt kết nối 1006
+
         seg_mp3 = tts_dir / f"seg_{i:02d}.mp3"
         seg_wav = tts_dir / f"seg_{i:02d}.wav"
 
         ok = False
+        used_gtts = False
         for voice in (primary_voice, fallback_voice):
+            for attempt in range(2):
+                try:
+                    asyncio.run(_edge_tts_save(text, voice, rate, seg_mp3))
+                    if seg_mp3.exists() and seg_mp3.stat().st_size > 1000:
+                        ok = True
+                        break
+                except Exception as exc:
+                    print(f"  [WARN] Edge-TTS ({voice}, lan {attempt + 1}) canh {i}: {exc}")
+                    time.sleep(1.8 * (attempt + 1))
+            if ok:
+                break
+
+        # Dự phòng tự động sang gTTS tiếng Việt nếu IP GitHub bị Microsoft chặn
+        if not ok:
             try:
-                asyncio.run(_edge_tts_save(text, voice, rate, seg_mp3))
+                from gtts import gTTS
+
+                gTTS(text=text, lang="vi", slow=False).save(str(seg_mp3))
                 if seg_mp3.exists() and seg_mp3.stat().st_size > 1000:
                     ok = True
-                    break
+                    used_gtts = True
+                    print(f"  [TTS] Canh {i} chuyen sang du phong gTTS thanh cong.")
             except Exception as exc:
-                print(f"  [WARN] Edge-TTS lỗi với giọng {voice} ở cảnh {i}: {exc}")
-                time.sleep(1)
+                print(f"  [WARN] Du phong gTTS loi o canh {i}: {exc}")
+
         if not ok:
             raise RuntimeError(f"Không thể tạo giọng đọc TTS cho cảnh {i}")
 
-        # Chuẩn hóa sang WAV 44.1kHz mono để ghép không bị lệch khung
+        af_chain = "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB"
+        if used_gtts:
+            af_chain = f"atempo=1.12,{af_chain}"
+
         run_cmd(
             [
                 "ffmpeg",
@@ -577,7 +600,7 @@ def synthesize_scene_voiceover(
                 "-ac",
                 "1",
                 "-af",
-                "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB",
+                af_chain,
                 "-c:a",
                 "pcm_s16le",
                 str(seg_wav),
