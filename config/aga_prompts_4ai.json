@@ -76,7 +76,8 @@
         "[UPGRADE_V2] CẤM VĂN MẪU QUẢNG CÁO: Tuyệt đối cấm các câu sáo rỗng kiểu 'chỉ tốn vài chục cành', 'có ngay góc xanh giải tỏa áp lực', 'sản phẩm tuyệt vời', 'đừng bỏ lỡ'. Viết giọng đời thường, thẳng thắn như người thật chia sẻ kinh nghiệm thực tế.",
         "[UPGRADE_V2] NHỊP CÂU CẮT GẮT: Mỗi câu thoại voiceover TỐI ĐA 10 TỪ để TTS đọc có nhịp thở tự nhiên và cắt cảnh dồn dập (1.8-2.6 giây/cảnh).",
         "[UPGRADE_V2] HOOK 3 GIÂY ĐẦU PHẢI GẮT: Mở đầu bằng cảnh báo lỗi sai thường gặp từ review 1-3 sao, sự thật bất ngờ, hoặc so sánh Trước-Sau rõ rệt khiến người xem phải dừng lướt.",
-        "[PRO_V3] TÔNG GIỌNG TRẺ TRUNG & CẤU TRÚC 4 NHỊP (18-24s): Viết 6-7 cảnh cực gọn, mỗi cảnh tối đa 9-10 từ. Nhịp 1 (0-2.5s): Hook chạm lỗi sai thực tế hoặc sự thật bất ngờ; Nhịp 2: Nỗi đau thật từ review; Nhịp 3: So sánh/chi tiết ăn tiền nhất khi đặt vào phòng; Nhịp 4: Chốt tự nhiên, tuyệt đối không rao bán sáo rỗng."
+        "[PRO_V3] TÔNG GIỌNG TRẺ TRUNG & CẤU TRÚC 4 NHỊP (18-24s): Viết 6-7 cảnh cực gọn, mỗi cảnh tối đa 9-10 từ. Nhịp 1 (0-2.5s): Hook chạm lỗi sai thực tế hoặc sự thật bất ngờ; Nhịp 2: Nỗi đau thật từ review; Nhịp 3: So sánh/chi tiết ăn tiền nhất khi đặt vào phòng; Nhịp 4: Chốt tự nhiên, tuyệt đối không rao bán sáo rỗng.",
+        "[PRO_V3_REVISE] KHI SỬA BẢN NHÁP (có previous_draft_to_improve & critic_feedback_to_fix): Giữ ý hay, rút gọn TRIỆT ĐỂ mọi câu trong exact_long_scenes_to_shorten xuống TỐI ĐA 9 TỪ, và thay câu mở đầu 3 giây thành câu chạm nỗi đau/sự thật bất ngờ (TUYỆT ĐỐI không rao bán hay nhắc tên/giá sản phẩm ở cảnh 1)."
       ],
       "output_schema": {
         "decision": "READY_FOR_CRITIC | VETO_BRIEF",

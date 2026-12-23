@@ -154,7 +154,7 @@ class GeminiRotator:
         if api_key in self._model_cache:
             return self._model_cache[api_key]
         import urllib.parse
-        base = "https" "://generativelanguage.googleapis.com/v1beta/models"
+        base = "https://generativelanguage.googleapis.com/v1beta/models"
         try:
             r = requests.get(
                 f"{base}?key={urllib.parse.quote(api_key, safe='')}&pageSize=100",
@@ -172,7 +172,7 @@ class GeminiRotator:
                         continue
                     sc = 100 if "flash" in low else (30 if "pro" in low else 0)
                     if "flash-lite" in low:
-                        sc += 20
+                        sc -= 10
                     vm = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
                     if vm:
                         sc += int(vm.group(1)) * 25 + int(vm.group(2) or 0) * 4
@@ -626,9 +626,10 @@ class AGABrain:
         critic_feedback = None
         last_script_data = None
         last_critic_data = None
+        best_safe: Optional[Tuple[float, int, Dict[str, Any], Dict[str, Any]]] = None
 
         for rev in range(1, max_revisions + 1):
-            ai1_payload = {
+            ai1_payload: Dict[str, Any] = {
                 "page_state": {
                     "page_name": page_state.get("page_name"),
                     "followers_count": page_state.get("followers_count"),
@@ -650,29 +651,37 @@ class AGABrain:
                 },
                 "critic_feedback_to_fix": critic_feedback,
             }
+            if last_script_data is not None:
+                ai1_payload["previous_draft_to_improve"] = last_script_data
 
             script_data = self.gemini.call_json(sys_ai1, ai1_payload, temperature=temp_ai1, preferred_model=model_ai1)
             last_script_data = script_data
 
-            # Quyền phủ quyết của AI 1 đối với Brief của AI 4
             if str(script_data.get("decision", "")).upper() == "VETO_BRIEF":
                 reason = script_data.get("veto_reason") or "AI 1 đánh giá Brief không đủ mạnh làm Hook"
                 self.worker.patch(f"/api/briefs/{brief_id}", {"status": "REJECTED", "reject_reason": f"AI1 Veto: {reason}"})
                 print(f"  -> [AI 1 VETO BRIEF] {reason}")
                 return False
 
-            # Kiểm tra hàng rào cứng phía Code (cấm link trong caption)
             caption_raw = str(script_data.get("caption_text") or "")
             caption_has_link = bool(URL_REGEX.search(caption_raw))
             if caption_has_link:
                 script_data["caption_text"] = URL_REGEX.sub("", caption_raw).strip()
 
-            # Gọi AI 3 phản biện chéo
+            # Dem chinh xac so tu tung canh bang Python de AI 3 va AI 1 khong doan mo
+            long_scenes: List[str] = []
+            for s_idx, sc in enumerate(script_data.get("scenes") or [], start=1):
+                vo = str(sc.get("voiceover") or "").strip()
+                wc = len([w for w in vo.split() if w])
+                if wc > 11:
+                    long_scenes.append(f"Cảnh {s_idx} đang dài {wc} từ (cần rút <= 10 từ): '{vo}'")
+
             ai3_payload = {
                 "growth_stage": page_state.get("growth_stage"),
                 "required_content_type": desired_type,
                 "active_playbook_rules": playbook_ai3,
                 "caption_contained_url_before_strip": caption_has_link,
+                "code_word_count_warnings": long_scenes,
                 "candidate_script": script_data,
             }
             critic_data = self.gemini.call_json(sys_ai3, ai3_payload, temperature=temp_ai3, preferred_model=model_ai3)
@@ -683,7 +692,14 @@ class AGABrain:
             if c_score < 8.5 and c_decision == "PASS":
                 c_decision = "REVISE"
             safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link
-            print(f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | Điểm: {c_score}/10 | An toàn: {safety_ok}")
+            print(
+                f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | "
+                f"Điểm: {c_score}/10 | An toàn: {safety_ok} | Cảnh >11 từ: {len(long_scenes)}"
+            )
+
+            if safety_ok and c_decision != "VETO":
+                if best_safe is None or c_score > best_safe[0]:
+                    best_safe = (c_score, rev, script_data, critic_data)
 
             if c_decision == "PASS" and safety_ok and c_score >= 8.5:
                 saved = self._save_script_and_enqueue_job(brief, script_data, critic_data, desired_type, rev, status="APPROVED")
@@ -697,13 +713,22 @@ class AGABrain:
                 print(f"  -> [AI 3 VETO] Đã hủy kịch bản: {reason}")
                 return False
 
-            # Chuẩn bị phản biện cho vòng sửa tiếp theo
             critic_feedback = {
                 "drop_off_risks": critic_data.get("drop_off_risks", []),
                 "required_fixes_for_ai1": critic_data.get("required_fixes_for_ai1", []),
+                "exact_long_scenes_to_shorten": long_scenes,
             }
 
-        # Hết 3 vòng vẫn không vượt qua -> Escalate + Cầu cứu Telegram Tầng 1
+        # Chong ket day chuyen: sau 3 vong phan bien, neu co ban nhap an toan dat >= 8.0 thi duyet ban tot nhat
+        if best_safe is not None and best_safe[0] >= 8.0:
+            b_score, b_rev, b_script, b_critic = best_safe
+            saved = self._save_script_and_enqueue_job(brief, b_script, b_critic, desired_type, b_rev, status="APPROVED")
+            print(
+                f"  -> [APPROVED • BEST DRAFT {b_score}/10 sau {max_revisions} vòng] "
+                f"Đã lưu Script #{saved['script_id']} và tạo Video Job #{saved['job_id']} (QUEUED)."
+            )
+            return True
+
         veto_note = f"Bế tắc sau {max_revisions} vòng phản biện AI 1 <-> AI 3."
         if last_script_data:
             self._save_script_only(brief, last_script_data, last_critic_data or {}, desired_type, max_revisions, status="ESCALATED", veto_reason=veto_note)
