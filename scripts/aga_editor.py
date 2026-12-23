@@ -253,7 +253,7 @@ class GeminiMultimodalRotator:
                 idx = (self.cursor + offset) % len(self.keys)
                 api_key = self.keys[idx]
                 endpoint = (
-                    f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 )
                 body = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},

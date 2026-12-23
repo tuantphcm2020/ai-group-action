@@ -156,7 +156,7 @@ class GeminiRotator:
             for offset in range(len(self.keys)):
                 idx = (self.cursor + offset) % len(self.keys)
                 api_key = self.keys[idx]
-                endpoint = f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent"
+                endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 body = {
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": [{"role": "user", "parts": [{"text": user_text}]}],
@@ -205,7 +205,7 @@ class MetaGraphClient:
     def get_page_followers(self) -> Optional[int]:
         if not self.token or not self.page_id:
             return None
-        url = f"[https://graph.facebook.com/](https://graph.facebook.com/){GRAPH_API_VERSION}/{self.page_id}"
+        url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{self.page_id}"
         try:
             resp = requests.get(
                 url,
@@ -243,7 +243,7 @@ class MetaGraphClient:
             return metrics
 
         # Bước 1: Lấy thông tin cơ bản (views, likes, comments, length)
-        base_url = f"[https://graph.facebook.com/](https://graph.facebook.com/){GRAPH_API_VERSION}/{fb_video_id}"
+        base_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{fb_video_id}"
         try:
             resp = requests.get(
                 base_url,
@@ -264,7 +264,7 @@ class MetaGraphClient:
             print(f"[WARN] Lỗi đọc basic fields cho video {fb_video_id}: {exc}")
 
         # Bước 2: Lấy video_insights chi tiết (có fallback an toàn giữa các metric Reels/Video)
-        insight_url = f"[https://graph.facebook.com/](https://graph.facebook.com/){GRAPH_API_VERSION}/{fb_video_id}/video_insights"
+        insight_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{fb_video_id}/video_insights"
         metric_sets = [
             "blue_reels_play_count,post_video_avg_time_watched,post_video_views,post_video_followers",
             "total_video_views,total_video_views_unique,total_video_avg_time_watched,total_video_complete_views,total_video_impressions_unique,total_video_impressions_viral_unique",

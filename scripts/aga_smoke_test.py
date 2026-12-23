@@ -182,7 +182,7 @@ def check_gemini_keys(report: SmokeReport, keys_csv: str) -> Tuple[str, str]:
         for model in GEMINI_TEST_MODELS:
             try:
                 resp = requests.post(
-                    f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent",
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                     params={"key": key},
                     json={
                         "contents": [{"role": "user", "parts": [{"text": 'Trả về JSON duy nhất: {"ok":true}'}]}],
@@ -234,7 +234,7 @@ def check_meta_token(report: SmokeReport, page_id: str, token: str) -> None:
 
     try:
         r = requests.get(
-            f"[https://graph.facebook.com/](https://graph.facebook.com/){GRAPH_API_VERSION}/{page_id}",
+            f"https://graph.facebook.com/{GRAPH_API_VERSION}/{page_id}",
             params={"fields": "id,name,followers_count", "access_token": token},
             timeout=20,
         )
@@ -255,7 +255,7 @@ def check_meta_token(report: SmokeReport, page_id: str, token: str) -> None:
     # Kiểm tra quyền đọc danh sách Reels (không đăng gì)
     try:
         r2 = requests.get(
-            f"[https://graph.facebook.com/](https://graph.facebook.com/){GRAPH_API_VERSION}/{page_id}/video_reels",
+            f"https://graph.facebook.com/{GRAPH_API_VERSION}/{page_id}/video_reels",
             params={"limit": 1, "access_token": token},
             timeout=20,
         )
@@ -279,13 +279,13 @@ def check_telegram(report: SmokeReport, tg_token: str, worker_url: str) -> None:
         return
 
     try:
-        me = requests.get(f"[https://api.telegram.org/bot](https://api.telegram.org/bot){tg_token}/getMe", timeout=15).json()
+        me = requests.get(f"https://api.telegram.org/bot{tg_token}/getMe", timeout=15).json()
         if not me.get("ok"):
             report.add("Telegram Bot", "FAIL", f"Token Bot không hợp lệ: {me}")
             return
         bot_user = me["result"].get("username")
 
-        wh = requests.get(f"[https://api.telegram.org/bot](https://api.telegram.org/bot){tg_token}/getWebhookInfo", timeout=15).json()
+        wh = requests.get(f"https://api.telegram.org/bot{tg_token}/getWebhookInfo", timeout=15).json()
         info = wh.get("result") or {}
         wh_url = str(info.get("url") or "")
         expected = f"{worker_url.rstrip('/')}/webhook/telegram"
@@ -353,7 +353,7 @@ def run_in_memory_ai_loop(
         cfg = ag["modes"][mode_key] if mode_key else ag
         sys_txt = "\n".join(g_rules + [""] + cfg["system_prompt"] + ["\nOUTPUT JSON SCHEMA:", json.dumps(cfg["output_schema"], ensure_ascii=False)])
         resp = requests.post(
-            f"[https://generativelanguage.googleapis.com/v1beta/models/](https://generativelanguage.googleapis.com/v1beta/models/){model}:generateContent",
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             params={"key": api_key},
             json={
                 "systemInstruction": {"parts": [{"text": sys_txt}]},
