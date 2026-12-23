@@ -21,8 +21,8 @@ on:
 
 jobs:
   smoke_test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     env:
       AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
@@ -47,7 +47,7 @@ jobs:
       - name: Install dependencies
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update -y && sudo apt-get install -y ffmpeg
+            sudo apt-get update -y && sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           pip install requests edge-tts Pillow gTTS
 
