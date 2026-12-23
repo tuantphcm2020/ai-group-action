@@ -1,0 +1,97 @@
+name: "AGA 1 - Daily Production, Edit & Publish Reels"
+
+on:
+  schedule:
+    # 04:35 UTC = 11:35 giờ VN (đăng trúng khung vàng 11:45)
+    - cron: "35 4 * * *"
+    # 13:20 UTC = 20:20 giờ VN (đăng trúng khung vàng 20:30)
+    - cron: "20 13 * * *"
+  workflow_dispatch:
+    inputs:
+      render_profile:
+        description: "Độ phân giải xuất video"
+        required: true
+        default: "standard_1080p"
+        type: choice
+        options:
+          - standard_1080p
+          - high_2k
+      dry_run:
+        description: "Chạy thử (không đăng thật lên Facebook)"
+        required: true
+        default: false
+        type: boolean
+      force_publish:
+        description: "Bỏ qua kiểm tra giãn cách 6 giờ"
+        required: true
+        default: false
+        type: boolean
+
+concurrency:
+  group: aga-daily-pipeline
+  cancel-in-progress: false
+
+jobs:
+  produce_and_publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    env:
+      AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
+      AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+      META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      DL_SERVER_URL: ${{ secrets.DL_SERVER_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Verify FFmpeg & Install Python dependencies
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -y && sudo apt-get install -y ffmpeg
+          fi
+          python -m pip install --upgrade pip
+          pip install requests edge-tts Pillow yt-dlp
+
+      - name: Step 1 - AI Brain (AI 4 -> AI 1 <-> AI 3)
+        run: python scripts/aga_brain.py --mode daily
+
+      - name: Step 2 - AI 2 Auto Video Editor
+        run: |
+          PROFILE="${{ github.event.inputs.render_profile || 'standard_1080p' }}"
+          DRY_FLAG=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
+          python scripts/aga_editor.py --max-jobs 1 --render-profile "$PROFILE" --output-dir out $DRY_FLAG
+
+      - name: Step 3 - AI 3 Publish Reels to Meta Graph API
+        run: |
+          EXTRA_FLAGS=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --dry-run"
+          fi
+          if [ "${{ github.event.inputs.force_publish }}" = "true" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --force"
+          fi
+          python scripts/aga_publisher.py --max-publish 1 --output-dir out $EXTRA_FLAGS
+
+      - name: Upload video artifact when dry_run is enabled
+        if: ${{ github.event.inputs.dry_run == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: aga-dry-run-preview
+          path: out/
+          if-no-files-found: ignore
+          retention-days: 3
