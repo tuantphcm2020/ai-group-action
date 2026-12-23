@@ -1,0 +1,141 @@
+name: "AGA Fix - Smoke Test Multi-Key Retry"
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  patch_smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Upgrade run_in_memory_ai_loop with GeminiRotator and key masking
+        run: |
+          python3 - << 'EOF'
+          import pathlib, py_compile, re, textwrap
+
+          new_func = textwrap.dedent('''\
+          def run_in_memory_ai_loop(
+              report: SmokeReport,
+              prompts: Dict[str, Any],
+              api_key: str,
+              model: str,
+          ) -> Dict[str, Any]:
+              import time
+              import aga_brain
+
+              all_keys = os.environ.get("GEMINI_API_KEYS", "").strip() or api_key
+              if not all_keys or not prompts:
+                  report.add("Vòng thử AI 4 -> AI 1 -> AI 3", "FAIL", "Bỏ qua vì chưa có Gemini API key hợp lệ.")
+                  return {}
+
+              rotator = aga_brain.GeminiRotator(all_keys)
+
+              def call_gemini(agent_key: str, payload: dict, mode_key: str = "") -> Dict[str, Any]:
+                  g_rules = prompts.get("global_rules", [])
+                  ag = prompts["agents"][agent_key]
+                  cfg = ag["modes"][mode_key] if mode_key else ag
+                  sys_txt = "\\n".join(
+                      g_rules
+                      + [""]
+                      + cfg["system_prompt"]
+                      + ["\\nOUTPUT JSON SCHEMA:", json.dumps(cfg["output_schema"], ensure_ascii=False)]
+                  )
+                  return rotator.call_json(
+                      sys_txt,
+                      payload,
+                      temperature=float(cfg.get("temperature", 0.4)),
+                      preferred_model=model or "gemini-3.5-flash-lite",
+                  )
+
+              sample_product = {
+                  "product_name": "Bàn làm việc gỗ sồi tự nhiên chân sắt sơn tĩnh điện 120x60cm",
+                  "category": "BAN_GHE",
+                  "price_vnd": 890000,
+                  "rating": 4.9,
+                  "sold_count": 680,
+                  "in_stock": 1,
+                  "raw_reviews": [
+                      "Bàn cũ mình mua gỗ ép dùng 6 tháng bị võng giữa và rung lắc khi gõ phím.",
+                      "Shop đóng gói kỹ, nhưng mọi người nhớ đo kỹ chiều ngang phòng trọ trước khi chọn bản 1m2 nhé.",
+                      "Lắp mất khoảng 15 phút, mặt gỗ mịn không có mùi sơn hắc như mấy loại rẻ tiền.",
+                  ],
+                  "raw_media_urls": ["sample_clip_01.mp4", "sample_clip_02.mp4"],
+              }
+
+              try:
+                  ai4_res = call_gemini("ai4_market_hunter", {"active_playbook_rules": [], "raw_product_data": sample_product})
+                  assert ai4_res.get("decision") == "APPROVED", f"AI 4 trả về {ai4_res.get('decision')}"
+                  print(f"    -> AI 4 OK: Điểm {ai4_res.get('ai4_score')}/10 | Nỗi đau: {len(ai4_res.get('target_pain_points') or [])}")
+                  time.sleep(1.5)
+
+                  ai1_res = call_gemini(
+                      "ai1_content_director",
+                      {
+                          "page_state": {"page_name": "Trang Trí Nhà Đẹp", "followers_count": 0, "growth_stage": 1},
+                          "assignment": {"required_content_type": "KEO_FOLLOW", "is_experiment": False, "revision_round": 1},
+                          "active_playbook_rules": [],
+                          "market_brief": {
+                              "product_name": sample_product["product_name"],
+                              "category": "BAN_GHE",
+                              "pain_points": ai4_res.get("target_pain_points"),
+                              "ai4_angle_brief": ai4_res.get("angle_brief_for_ai1"),
+                          },
+                      },
+                  )
+                  assert isinstance(ai1_res.get("scenes"), list) and len(ai1_res["scenes"]) >= 2, "AI 1 thiếu scenes"
+                  print(f"    -> AI 1 OK: '{ai1_res.get('title_internal')}' ({len(ai1_res['scenes'])} cảnh)")
+                  time.sleep(1.5)
+
+                  ai3_res = call_gemini(
+                      "ai3_ops_growth",
+                      {
+                          "growth_stage": 1,
+                          "required_content_type": "KEO_FOLLOW",
+                          "active_playbook_rules": [],
+                          "candidate_script": ai1_res,
+                      },
+                      mode_key="critic_script",
+                  )
+                  print(f"    -> AI 3 Critic OK: {ai3_res.get('decision')} | Điểm {ai3_res.get('overall_score')}/10")
+                  report.add(
+                      "Vòng thử AI 4 -> AI 1 -> AI 3",
+                      "PASS",
+                      f"Thông luồng JSON chuẩn (AI4={ai4_res.get('ai4_score')}, AI1={len(ai1_res['scenes'])} cảnh, AI3={ai3_res.get('decision')}).",
+                  )
+                  return ai1_res
+              except Exception as exc:
+                  safe_err = re.sub(r"key=[^&\\s']+", "key=***", str(exc))
+                  report.add("Vòng thử AI 4 -> AI 1 -> AI 3", "FAIL", f"Lỗi chạy thử vòng AI: {safe_err}")
+                  return {}
+          ''')
+
+          p = pathlib.Path("scripts/aga_smoke_test.py")
+          txt = p.read_text(encoding="utf-8")
+          txt2, n = re.subn(
+              r"def run_in_memory_ai_loop\([\s\S]*?(?=\n# =+\n# 8\. XUẤT VIDEO MẪU|\ndef render_preview_sample\()",
+              lambda _: new_func + "\n",
+              txt,
+              count=1,
+          )
+          assert n == 1, "Khong tim thay ham run_in_memory_ai_loop"
+          p.write_text(txt2, encoding="utf-8")
+          py_compile.compile(str(p), doraise=True)
+          print("[OK] Da nang cap scripts/aga_smoke_test.py dung GeminiRotator (xoay 3 key + fallback model + an key trong log).")
+          EOF
+
+      - name: Commit & Push updated smoke test
+        run: |
+          git config user.name "AGA AutoFix"
+          git config user.email "actions@github.com"
+          git add scripts/aga_smoke_test.py
+          if git diff --cached --quiet; then
+            echo "Khong co thay doi moi."
+          else
+            git commit -m "Use GeminiRotator with retry/fallback in smoke test and mask API keys"
+            git push
+          fi
