@@ -13,24 +13,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Apply AI 2 Pro v3 + Brain v3 + Youthful Leda TTS
+      - name: Write scripts/aga_tts_v2.py (Youthful Leda TTS v3)
         run: |
-          python3 - << 'EOF'
-          import json
-          import pathlib
-          import py_compile
-          import re
-          import shutil
-          import textwrap
-
-          # =====================================================================
-          # 1. NANG CAP scripts/aga_tts_v2.py (GIONG TRE TRUNG LEDA + 1.08x + EQ SANG)
-          # =====================================================================
-          tts_v2_code = textwrap.dedent('''\
+          cat << 'EOF_TTS' > scripts/aga_tts_v2.py
           #!/usr/bin/env python3
           """
           AGA TTS Engine v3 — Giong review tre trung, sang giong (Gemini Native TTS Leda)
-          Tang 1: Gemini 2.5 Flash Native TTS (Leda / Aoede / Puck / Charon)
+          Tang 1: Gemini 2.5 Flash Native TTS (Leda / Puck / Charon)
           Tang 2: Piper Neural TTS Offline (vi_VN-vais1000-medium)
           Tang 3: Edge-TTS goc (timeout cung 8s + circuit breaker)
           Tang 4: gTTS du phong an toan (tinh chinh toc do + cao do)
@@ -55,14 +44,14 @@ jobs:
 
           GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts"
           GEMINI_TTS_VOICES = {
-              "vi_female": "Leda",          # Nu tre trung, sang giong, hop Reels decor
-              "vi_female_bright": "Leda",   # Nu tre nang dong
-              "vi_male": "Puck",            # Nam tre soi noi
-              "vi_male_deep": "Charon",     # Nam tram am
+              "vi_female": "Leda",
+              "vi_female_bright": "Leda",
+              "vi_male": "Puck",
+              "vi_male_deep": "Charon",
           }
 
           PIPER_VI_MODEL_NAME = "vi_VN-vais1000-medium"
-          PIPER_VI_BASE_URL = "https" "://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium"
+          PIPER_VI_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium"
 
           _STATE_LOCK = threading.Lock()
           _PIPER_LOCK = threading.Lock()
@@ -140,7 +129,7 @@ jobs:
                   },
               }
 
-              base = "https" "://generativelanguage.googleapis.com/v1beta/models"
+              base = "https://generativelanguage.googleapis.com/v1beta/models"
               for attempt in range(2):
                   with _STATE_LOCK:
                       avail = [k for k in keys if k not in _EXHAUSTED_KEYS]
@@ -287,13 +276,11 @@ jobs:
           def synthesize_sync(text: str, out_path: str, voice: str = "vi-VN-HoaiMyNeural", rate: str = "+6%") -> str:
               vmode = _voice_mode_from_edge_name(voice)
               with tempfile.TemporaryDirectory(prefix="aga_tts_") as td:
-                  # Tang 1: Gemini Native TTS (Leda tre trung, 1.08x + EQ sang)
                   ok, p = _synth_gemini(text, vmode, td)
                   if ok and _convert_audio_to_target(p, out_path, speed=1.08, pitch=1.02, crisp_eq=True):
                       print(f"  [TTS v3] Giong tre trung: Gemini Native TTS ({GEMINI_TTS_VOICES.get(vmode)}, 1.08x)")
                       return "gemini"
 
-                  # Tang 2: Piper Neural Offline
                   ok, p = _synth_piper(text, td)
                   if ok:
                       pitch = 0.85 if vmode == "vi_male" else 1.05
@@ -367,43 +354,56 @@ jobs:
                   _HOOKED = True
               except Exception as exc:
                   print(f"[TTS v3 WARN] Khong the gan hook edge_tts: {exc}")
-          ''')
-          p_tts = pathlib.Path("scripts/aga_tts_v2.py")
-          p_tts.write_text(tts_v2_code, encoding="utf-8")
-          py_compile.compile(str(p_tts), doraise=True)
-          print("[OK] 1/4 Da nang cap scripts/aga_tts_v2.py (Giong tre trung Leda 1.08x).")
+          EOF_TTS
+          python3 -W error -m py_compile scripts/aga_tts_v2.py
+          echo "[OK] 1/4 scripts/aga_tts_v2.py hop le 100%."
+
+      - name: Patch aga_brain.py, aga_editor.py, and config/aga_prompts_4ai.json
+        run: |
+          python3 -W error - << 'EOF_PATCH'
+          import ast
+          import json
+          import pathlib
+          import py_compile
+          import re
+          import shutil
+          import textwrap
+
+          def indent_block(raw_text: str, spaces: int) -> str:
+              dedented = textwrap.dedent(raw_text.lstrip("\n")).rstrip("\n")
+              prefix = " " * spaces
+              return "\n".join((prefix + line if line.strip() else "") for line in dedented.splitlines())
 
           # =====================================================================
-          # 2. NANG CAP scripts/aga_brain.py (AUTO-RESET JOB CU + CHON SP CO VIDEO + GATE 8.5)
+          # 2. NANG CAP scripts/aga_brain.py
           # =====================================================================
           p_brain = pathlib.Path("scripts/aga_brain.py")
-          bt = p_brain.read_text(encoding="utf-8")
+          bt = p_brain.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-          # 2a. Tang batch AI 4 len 8 de mo khoa nhanh kho san pham da dang
-          bt = bt.replace("self._run_ai4_batch(limit=5)", "self._run_ai4_batch(limit=8)", 1)
+          if "self._run_ai4_batch(limit=5)" in bt:
+              bt = bt.replace("self._run_ai4_batch(limit=5)", "self._run_ai4_batch(limit=8)", 1)
 
-          # 2b. Tu dong huy Job QUEUED doi cu (truoc Pro v3) de lan chay toi 4 AI tao kich ban moi tinh
           old_q = '        queued_jobs = self.worker.get("/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": 20}).get("data", [])'
-          new_q = (
-              '        queued_jobs = self.worker.get("/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": 20}).get("data", [])\n'
-              '        v3_queued = []\n'
-              '        for qj in queued_jobs:\n'
-              '            if str(qj.get("tts_engine") or "") != "gemini_v3_pro":\n'
-              '                print(f"[UPGRADE V3] Hủy Job nháp cũ #{qj[\'id\']} để 4 AI tạo kịch bản Pro v3 mới hoàn toàn.")\n'
-              '                try:\n'
-              '                    self.worker.patch(f"/api/video-jobs/{qj[\'id\']}", {"status": "FAILED", "error_message": "Archived by Pro v3 upgrade"})\n'
-              '                except Exception as exc:\n'
-              '                    print(f"  [WARN] Không hủy được Job cũ #{qj[\'id\']}: {exc}")\n'
-              '            else:\n'
-              '                v3_queued.append(qj)\n'
-              '        queued_jobs = v3_queued'
-          )
+          new_q = indent_block(r'''
+              queued_jobs = self.worker.get("/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": 20}).get("data", [])
+              v3_queued = []
+              for qj in queued_jobs:
+                  if str(qj.get("tts_engine") or "") != "gemini_v3_pro":
+                      jid_old = qj["id"]
+                      print(f"[UPGRADE V3] Hủy Job nháp cũ #{jid_old} để 4 AI tạo kịch bản Pro v3 mới hoàn toàn.")
+                      try:
+                          self.worker.patch(f"/api/video-jobs/{jid_old}", {"status": "FAILED", "error_message": "Archived by Pro v3 upgrade"})
+                      except Exception as exc:
+                          print(f"  [WARN] Không hủy được Job cũ #{jid_old}: {exc}")
+                  else:
+                      v3_queued.append(qj)
+              queued_jobs = v3_queued
+          ''', 8)
           if "Archived by Pro v3 upgrade" not in bt:
               assert old_q in bt, "Khong tim thay queued_jobs trong aga_brain.py"
               bt = bt.replace(old_q, new_q, 1)
 
-          # 2c. Nang cap _select_brief: uu tien san pham co clip video dong that + link Aff rut gon
-          new_select_brief = textwrap.dedent('''\
+          new_select_brief = indent_block(r'''
               def _select_brief(self, desired_type: str) -> Optional[Dict[str, Any]]:
                   def _score_brief(b: Dict[str, Any]) -> float:
                       media = safe_json_loads(b.get("raw_media_urls_json"), [])
@@ -433,8 +433,7 @@ jobs:
                       items_any.sort(key=_score_brief, reverse=True)
                       return items_any[0]
                   return None
-          ''')
-          new_select_brief = "\n".join(("    " + l if l.strip() else "") for l in new_select_brief.splitlines())
+          ''', 4)
           bt, nb_sel = re.subn(
               r"    def _select_brief\(self, desired_type: str\) -> Optional\[Dict\[str, Any\]\]:[\s\S]*?(?=\n    def _produce_one_script_with_critic\()",
               lambda _: new_select_brief + "\n",
@@ -443,47 +442,42 @@ jobs:
           )
           assert nb_sel == 1, "Khong tim thay _select_brief trong aga_brain.py"
 
-          # 2d. Khoa cung diem AI 3 Critic >= 8.5 trong _produce_one_script_with_critic
-          old_crit = (
-              '            c_decision = str(critic_data.get("decision") or "REVISE").upper()\n'
-              '            c_score = float(critic_data.get("overall_score") or 0)\n'
-              '            safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link\n'
-              '            print(f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | Điểm: {c_score}/10 | An toàn: {safety_ok}")\n'
-              '\n'
-              '            if c_decision == "PASS" and safety_ok and c_score >= 8.0:'
-          )
-          new_crit = (
-              '            c_decision = str(critic_data.get("decision") or "REVISE").upper()\n'
-              '            c_score = float(critic_data.get("overall_score") or 0)\n'
-              '            if c_score < 8.5 and c_decision == "PASS":\n'
-              '                c_decision = "REVISE"\n'
-              '            safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link\n'
-              '            print(f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | Điểm: {c_score}/10 | An toàn: {safety_ok}")\n'
-              '\n'
-              '            if c_decision == "PASS" and safety_ok and c_score >= 8.5:'
-          )
+          old_crit = indent_block(r'''
+              c_decision = str(critic_data.get("decision") or "REVISE").upper()
+              c_score = float(critic_data.get("overall_score") or 0)
+              safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link
+              print(f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | Điểm: {c_score}/10 | An toàn: {safety_ok}")
+
+              if c_decision == "PASS" and safety_ok and c_score >= 8.0:
+          ''', 12)
+          new_crit = indent_block(r'''
+              c_decision = str(critic_data.get("decision") or "REVISE").upper()
+              c_score = float(critic_data.get("overall_score") or 0)
+              if c_score < 8.5 and c_decision == "PASS":
+                  c_decision = "REVISE"
+              safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link
+              print(f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | Điểm: {c_score}/10 | An toàn: {safety_ok}")
+
+              if c_decision == "PASS" and safety_ok and c_score >= 8.5:
+          ''', 12)
           if old_crit in bt:
               bt = bt.replace(old_crit, new_crit, 1)
 
-          # 2e. Gan dau gemini_v3_pro cho cac job tao moi
-          bt = bt.replace(
-              '"tts_engine": self.seed["brand_kit"]["audio"]["primary_tts_engine"],',
-              '"tts_engine": "gemini_v3_pro",',
-              1,
-          )
+          old_tts_field = '"tts_engine": self.seed["brand_kit"]["audio"]["primary_tts_engine"],'
+          if old_tts_field in bt:
+              bt = bt.replace(old_tts_field, '"tts_engine": "gemini_v3_pro",', 1)
 
           p_brain.write_text(bt, encoding="utf-8")
           py_compile.compile(str(p_brain), doraise=True)
-          print("[OK] 2/4 Da nang cap scripts/aga_brain.py (auto-reset Job cu, uu tien SP co video, khoa Critic >= 8.5).")
+          print("[OK] 2/4 Da nang cap va kiem tra scripts/aga_brain.py.")
 
           # =====================================================================
-          # 3. NANG CAP scripts/aga_editor.py (PRO EDITOR V3: B-ROLL POOL + REELS SUBS + FAST CUTS)
+          # 3. NANG CAP scripts/aga_editor.py
           # =====================================================================
           p_ed = pathlib.Path("scripts/aga_editor.py")
-          et = p_ed.read_text(encoding="utf-8")
+          et = p_ed.read_text(encoding="utf-8").replace("\r\n", "\n")
 
-          # 3a. Nang cap MediaDownloader.fetch_clips ho tro video_only & clip_role
-          new_fetch_clips = textwrap.dedent('''\
+          new_fetch_clips = indent_block(r'''
               @staticmethod
               def _is_likely_image_url(url: str) -> bool:
                   low = str(url or "").lower().split("?")[0]
@@ -575,124 +569,121 @@ jobs:
                           print(f"  [MEDIA • {clip_role}] Sẵn sàng {clip_id}: {meta['duration']:.1f}s (image={is_image})")
 
                   return clips
-          ''')
-          new_fetch_clips = "\n".join(("    " + l if l.strip() else "") for l in new_fetch_clips.splitlines())
+          ''', 4)
           et, ne1 = re.subn(
-              r"    def fetch_clips\(self, raw_urls: List\[str\], work_dir: Path, width: int, height: int\) -> List\[Dict\[str, Any\]\]:[\s\S]*?(?=\n\n# =+\n# TỔNG HỢP GIỌNG ĐỌC)",
+              r"    (?:@staticmethod\n    def _is_likely_image_url[\s\S]*?)?    def fetch_clips\([\s\S]*?(?=\n\n# =+\n# TỔNG HỢP GIỌNG ĐỌC)",
               lambda _: new_fetch_clips,
               et,
               count=1,
           )
           assert ne1 == 1, "Khong tim thay fetch_clips trong aga_editor.py"
 
-          # 3b. Nang cap create_text_card_png (ho tro phu de vien sac net khong hop + gradient day muot)
-          new_text_card = textwrap.dedent('''\
-          def create_bottom_gradient_png(out_png: Path, width: int, height: int, max_alpha: int = 175) -> Path:
-              grad_h = max(64, int(height * 0.34))
-              img = Image.new("RGBA", (width, grad_h), (0, 0, 0, 0))
-              draw = ImageDraw.Draw(img)
-              for y in range(grad_h):
-                  ratio = y / max(1, grad_h - 1)
-                  alpha = int(round(max_alpha * (ratio ** 1.45)))
-                  draw.line([(0, y), (width, y)], fill=(12, 12, 14, max(0, min(255, alpha))))
-              img.save(out_png)
-              return out_png
-
-
-          def create_text_card_png(
-              out_png: Path,
-              canvas_w: int,
-              canvas_h: int,
-              text: str,
-              y_pct: float,
-              bg_hex: str,
-              text_hex: str,
-              font_path: str,
-              font_size: int,
-              safe_zone: Dict[str, float],
-              bg_alpha: int = 235,
-              max_words_line: int = 6,
-              style: str = "pill",
-          ) -> Path:
-              img = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
-              draw = ImageDraw.Draw(img)
-
-              left_px = int(canvas_w * (float(safe_zone.get("left_margin_pct", 6)) / 100.0))
-              right_margin_px = int(canvas_w * (float(safe_zone.get("right_margin_pct", 16)) / 100.0))
-              top_min_px = int(canvas_h * (float(safe_zone.get("top_margin_pct", 13)) / 100.0))
-              bottom_max_px = int(canvas_h * (1.0 - float(safe_zone.get("bottom_margin_pct", 24)) / 100.0))
-              safe_w = max(240, canvas_w - left_px - right_margin_px)
-
-              try:
-                  font = ImageFont.truetype(font_path, font_size) if font_path else ImageFont.load_default()
-              except Exception:
-                  font = ImageFont.load_default()
-
-              pad_x = int(font_size * 0.55)
-              pad_y = int(font_size * 0.35)
-              lines = wrap_text_lines(text, font, max_width=safe_w - pad_x * 2, max_words_line=max_words_line)
-              if not lines:
+          new_text_card = indent_block(r'''
+              def create_bottom_gradient_png(out_png: Path, width: int, height: int, max_alpha: int = 175) -> Path:
+                  grad_h = max(64, int(height * 0.34))
+                  img = Image.new("RGBA", (width, grad_h), (0, 0, 0, 0))
+                  draw = ImageDraw.Draw(img)
+                  for y in range(grad_h):
+                      ratio = y / max(1, grad_h - 1)
+                      alpha = int(round(max_alpha * (ratio ** 1.45)))
+                      draw.line([(0, y), (width, y)], fill=(12, 12, 14, max(0, min(255, alpha))))
                   img.save(out_png)
                   return out_png
 
-              stroke_w = max(3, int(round(font_size * 0.095))) if style == "reels_clean" else 0
-              line_metrics = []
-              max_line_w = 0
-              total_text_h = 0
-              line_gap = int(font_size * 0.28)
-              for ln in lines:
-                  bb = draw.textbbox((0, 0), ln, font=font, stroke_width=stroke_w)
-                  lw, lh = bb[2] - bb[0], bb[3] - bb[1]
-                  line_metrics.append((ln, lw, lh, bb[1]))
-                  max_line_w = max(max_line_w, lw)
-                  total_text_h += lh
-              total_text_h += line_gap * (len(lines) - 1)
 
-              box_w = min(safe_w, max_line_w + pad_x * 2)
-              box_h = total_text_h + pad_y * 2
+              def create_text_card_png(
+                  out_png: Path,
+                  canvas_w: int,
+                  canvas_h: int,
+                  text: str,
+                  y_pct: float,
+                  bg_hex: str,
+                  text_hex: str,
+                  font_path: str,
+                  font_size: int,
+                  safe_zone: Dict[str, float],
+                  bg_alpha: int = 235,
+                  max_words_line: int = 6,
+                  style: str = "pill",
+              ) -> Path:
+                  img = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+                  draw = ImageDraw.Draw(img)
 
-              box_x = left_px + (safe_w - box_w) // 2
-              target_y = int(canvas_h * (float(y_pct) / 100.0))
-              box_y = max(top_min_px, min(target_y, bottom_max_px - box_h))
+                  left_px = int(canvas_w * (float(safe_zone.get("left_margin_pct", 6)) / 100.0))
+                  right_margin_px = int(canvas_w * (float(safe_zone.get("right_margin_pct", 16)) / 100.0))
+                  top_min_px = int(canvas_h * (float(safe_zone.get("top_margin_pct", 13)) / 100.0))
+                  bottom_max_px = int(canvas_h * (1.0 - float(safe_zone.get("bottom_margin_pct", 24)) / 100.0))
+                  safe_w = max(240, canvas_w - left_px - right_margin_px)
 
-              if style != "reels_clean":
-                  radius = int(font_size * 0.42)
-                  draw.rounded_rectangle(
-                      [box_x + 4, box_y + 6, box_x + box_w + 4, box_y + box_h + 6],
-                      radius=radius,
-                      fill=(0, 0, 0, 85),
-                  )
-                  draw.rounded_rectangle(
-                      [box_x, box_y, box_x + box_w, box_y + box_h],
-                      radius=radius,
-                      fill=hex_to_rgba(bg_hex, bg_alpha),
-                  )
+                  try:
+                      font = ImageFont.truetype(font_path, font_size) if font_path else ImageFont.load_default()
+                  except Exception:
+                      font = ImageFont.load_default()
 
-              cur_y = box_y + pad_y
-              txt_rgba = hex_to_rgba(text_hex, 255)
-              for ln, lw, lh, top_offset in line_metrics:
-                  tx = box_x + (box_w - lw) // 2
-                  ty = cur_y - top_offset
-                  if style == "reels_clean":
-                      draw.text((tx + 3, ty + 4), ln, font=font, fill=(0, 0, 0, 155), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 155))
-                      draw.text((tx, ty), ln, font=font, fill=txt_rgba, stroke_width=stroke_w, stroke_fill=(18, 18, 22, 255))
-                  else:
-                      draw.text((tx, ty), ln, font=font, fill=txt_rgba)
-                  cur_y += lh + line_gap
+                  pad_x = int(font_size * 0.55)
+                  pad_y = int(font_size * 0.35)
+                  lines = wrap_text_lines(text, font, max_width=safe_w - pad_x * 2, max_words_line=max_words_line)
+                  if not lines:
+                      img.save(out_png)
+                      return out_png
 
-              img.save(out_png)
-              return out_png
-          ''')
+                  stroke_w = max(3, int(round(font_size * 0.095))) if style == "reels_clean" else 0
+                  line_metrics = []
+                  max_line_w = 0
+                  total_text_h = 0
+                  line_gap = int(font_size * 0.28)
+                  for ln in lines:
+                      bb = draw.textbbox((0, 0), ln, font=font, stroke_width=stroke_w)
+                      lw, lh = bb[2] - bb[0], bb[3] - bb[1]
+                      line_metrics.append((ln, lw, lh, bb[1]))
+                      max_line_w = max(max_line_w, lw)
+                      total_text_h += lh
+                  total_text_h += line_gap * (len(lines) - 1)
+
+                  box_w = min(safe_w, max_line_w + pad_x * 2)
+                  box_h = total_text_h + pad_y * 2
+
+                  box_x = left_px + (safe_w - box_w) // 2
+                  target_y = int(canvas_h * (float(y_pct) / 100.0))
+                  box_y = max(top_min_px, min(target_y, bottom_max_px - box_h))
+
+                  if style != "reels_clean":
+                      radius = int(font_size * 0.42)
+                      draw.rounded_rectangle(
+                          [box_x + 4, box_y + 6, box_x + box_w + 4, box_y + box_h + 6],
+                          radius=radius,
+                          fill=(0, 0, 0, 85),
+                      )
+                      draw.rounded_rectangle(
+                          [box_x, box_y, box_x + box_w, box_y + box_h],
+                          radius=radius,
+                          fill=hex_to_rgba(bg_hex, bg_alpha),
+                      )
+
+                  cur_y = box_y + pad_y
+                  txt_rgba = hex_to_rgba(text_hex, 255)
+                  for ln, lw, lh, top_offset in line_metrics:
+                      tx = box_x + (box_w - lw) // 2
+                      ty = cur_y - top_offset
+                      if style == "reels_clean":
+                          draw.text((tx + 3, ty + 4), ln, font=font, fill=(0, 0, 0, 155), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 155))
+                          draw.text((tx, ty), ln, font=font, fill=txt_rgba, stroke_width=stroke_w, stroke_fill=(18, 18, 22, 255))
+                      else:
+                          draw.text((tx, ty), ln, font=font, fill=txt_rgba)
+                      cur_y += lh + line_gap
+
+                  img.save(out_png)
+                  return out_png
+          ''', 0)
           et, ne2 = re.subn(
-              r"def create_text_card_png\([\s\S]*?(?=\n\n# =+\n# XƯỞNG DỰNG VIDEO AI 2)",
+              r"(?:def create_bottom_gradient_png\([\s\S]*?)?def create_text_card_png\([\s\S]*?(?=\n\n# =+\n# XƯỞNG DỰNG VIDEO AI 2)",
               lambda _: new_text_card,
               et,
               count=1,
           )
           assert ne2 == 1, "Khong tim thay create_text_card_png trong aga_editor.py"
 
-          # 3c. Nang cap _tag_clips_with_vision + _normalize_edit_spec + _render_ffmpeg + them _fetch_niche_broll_clips
-          new_tag_and_norm = textwrap.dedent('''\
+          new_tag_and_norm = indent_block(r'''
               def _fetch_niche_broll_clips(
                   self,
                   job: Dict[str, Any],
@@ -721,7 +712,6 @@ jobs:
                   if not all_briefs:
                       return []
 
-                  # Uu tien san pham cung category truoc, sau do moi den cac san pham decor/nha cua khac
                   ordered = list(all_briefs.values())
                   random.shuffle(ordered)
                   ordered.sort(
@@ -873,8 +863,6 @@ jobs:
                   broll_cuts = 0
 
                   def pick_varied_clip(preferred_cid: str) -> str:
-                      nonlocal hero_cuts, broll_cuts
-                      # Giu ty le HERO >= 55% nhung uu tien mo man cuon hut va KHONG lap 2 cut lien nhau cung 1 clip
                       total_done = hero_cuts + broll_cuts
                       need_hero = bool(hero_ids) and (total_done >= 2 and (hero_cuts / max(1, total_done)) < 0.58)
 
@@ -884,7 +872,6 @@ jobs:
                       if preferred_cid in clip_map and not need_hero and (preferred_cid != last_cid or len(all_ids) == 1):
                           return preferred_cid
 
-                      # Xen ke B-Roll o cut mo dau neu co
                       if total_done == 0 and broll_ids and preferred_cid not in broll_ids:
                           return broll_ids[0]
 
@@ -895,7 +882,6 @@ jobs:
                       nonlocal cursor, last_cid, hero_cuts, broll_cuts
                       remaining = dur_need
                       while remaining > 0.18 and cursor < total_dur - 0.04:
-                          # 6 giay dau cat gat 1.5s; phan than 2.1s
                           max_shot = 1.55 if cursor < 6.0 else 2.15
                           cid = pick_varied_clip(pref_cid)
                           cinfo = clip_map[cid]
@@ -949,7 +935,6 @@ jobs:
                       max_s = 1.55 if cursor < 6.0 else 2.15
                       add_cut("", None, min(max_s, total_dur - cursor), motions[len(sanitized) % len(motions)])
 
-                  # Chia phu de thanh tung cum ngan 4-6 tu chay nhanh khop nhip doc
                   def split_snappy_subs(raw_blocks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                       out_blocks: List[Dict[str, Any]] = []
                       for blk in raw_blocks:
@@ -971,10 +956,11 @@ jobs:
                               for ci, ch in enumerate(chunks):
                                   frac = len(ch) / max(1, tot_w)
                                   c_end = en if ci == len(chunks) - 1 else min(en, c_cur + (en - st) * frac)
+                                  disp_end = c_end if ci == len(chunks) - 1 else max(c_cur + 0.15, c_end - 0.03)
                                   out_blocks.append(
                                       {
                                           "start_sec": round(c_cur, 2),
-                                          "end_sec": round(c_end, 2),
+                                          "end_sec": round(disp_end, 2),
                                           "text": " ".join(ch),
                                           "y_pct": 68.0,
                                       }
@@ -1015,18 +1001,16 @@ jobs:
                       "timeline_cuts": sanitized,
                       "subtitle_blocks": valid_subs,
                   }
-          ''')
-          new_tag_and_norm = "\n".join(("    " + l if l.strip() else "") for l in new_tag_and_norm.splitlines())
+          ''', 4)
           et, ne3 = re.subn(
-              r"    def _tag_clips_with_vision\([\s\S]*?(?=\n    def _pick_bgm_file\()",
+              r"    (?:def _fetch_niche_broll_clips\([\s\S]*?)?    def _tag_clips_with_vision\([\s\S]*?(?=\n    def _pick_bgm_file\()",
               lambda _: new_tag_and_norm + "\n",
               et,
               count=1,
           )
           assert ne3 == 1, "Khong tim thay _tag_clips_with_vision/_normalize_edit_spec trong aga_editor.py"
 
-          # 3d. Nang cap _render_ffmpeg (Zoom/Pan ro net 1.10x + mau tuoi sang + Gradient day + Phu de vien Reels)
-          new_render = textwrap.dedent('''\
+          new_render = indent_block(r'''
               def _render_ffmpeg(
                   self,
                   spec: Dict[str, Any],
@@ -1106,7 +1090,6 @@ jobs:
                   typo = bk["typography"]
                   colors = bk["colors"]
 
-                  # Dai gradient mo day man hinh de phu de trang vien den luon noi bat
                   grad_png = create_bottom_gradient_png(ov_dir / "bottom_grad.png", width, height, max_alpha=175)
                   overlays: List[Tuple[Path, float, float]] = []
 
@@ -1198,8 +1181,7 @@ jobs:
                       str(final_mp4),
                   ]
                   run_cmd(cmd, timeout=300)
-          ''')
-          new_render = "\n".join(("    " + l if l.strip() else "") for l in new_render.splitlines())
+          ''', 4)
           et, ne4 = re.subn(
               r"    def _render_ffmpeg\([\s\S]*?(?=\n    def _run_visual_qa\()",
               lambda _: new_render + "\n",
@@ -1208,25 +1190,24 @@ jobs:
           )
           assert ne4 == 1, "Khong tim thay _render_ffmpeg trong aga_editor.py"
 
-          # 3e. Sua bo loc anh tinh (dung dung ten khoa is_from_image & duration_sec) + noi Kho B-Roll trong process_job
-          new_media_block = textwrap.dedent('''\
-                      # 1. Tải kho tư liệu sản phẩm chính (HERO) + Mượn thêm B-Roll động cùng ngách từ kho D1
-                      hero_clips = self.downloader.fetch_clips(raw_media, work_dir, width, height, prefix="hero", max_items=6, clip_role="HERO_PRODUCT")
-                      broll_clips = self._fetch_niche_broll_clips(job, raw_media, work_dir, width, height, max_broll=4)
-                      clips = hero_clips + broll_clips
+          new_media_block = indent_block(r'''
+              # 1. Tải kho tư liệu sản phẩm chính (HERO) + Mượn thêm B-Roll động cùng ngách từ kho D1
+              hero_clips = self.downloader.fetch_clips(raw_media, work_dir, width, height, prefix="hero", max_items=6, clip_role="HERO_PRODUCT")
+              broll_clips = self._fetch_niche_broll_clips(job, raw_media, work_dir, width, height, max_broll=4)
+              clips = hero_clips + broll_clips
 
-                      # PRO V3 FILTER: Loại sạch 100% ảnh tĩnh Shopee khi đã có >= 10s video động thật (Hero + B-Roll)
-                      _real_clips = [c for c in clips if not c.get("is_from_image", False)]
-                      _real_dur = sum(float(c.get("duration_sec") or 0.0) for c in _real_clips)
-                      if len(_real_clips) >= 2 and _real_dur >= 10.0 and len(_real_clips) < len(clips):
-                          print(f"  [MEDIA FILTER V3] Đã đủ {_real_dur:.1f}s video động thật ({len(_real_clips)} clip) -> loại bỏ {len(clips) - len(_real_clips)} ảnh tĩnh Shopee!")
-                          clips = _real_clips
-                      if not clips:
-                          raise RuntimeError(f"Job #{job_id}: Không tải được clip/ảnh hợp lệ nào từ {len(raw_media)} link.")
-          ''')
-          new_media_block = "\n".join(("            " + l if l.strip() else "") for l in new_media_block.splitlines())
+              # PRO V3 FILTER: Chỉ loại ảnh tĩnh Shopee khi SP chính có >= 1 video thật và tổng video thật >= 10s
+              _hero_real = [c for c in hero_clips if not c.get("is_from_image", False)]
+              _real_clips = [c for c in clips if not c.get("is_from_image", False)]
+              _real_dur = sum(float(c.get("duration_sec") or 0.0) for c in _real_clips)
+              if len(_hero_real) >= 1 and len(_real_clips) >= 2 and _real_dur >= 10.0 and len(_real_clips) < len(clips):
+                  print(f"  [MEDIA FILTER V3] Đã đủ {_real_dur:.1f}s video động thật (có {len(_hero_real)} clip SP chính) -> loại bỏ {len(clips) - len(_real_clips)} ảnh tĩnh Shopee!")
+                  clips = _real_clips
+              if not clips:
+                  raise RuntimeError(f"Job #{job_id}: Không tải được clip/ảnh hợp lệ nào từ {len(raw_media)} link.")
+          ''', 12)
           et, ne5 = re.subn(
-              r"            # 1\. Tải kho tư liệu thật[\s\S]*?raise RuntimeError\(f\"Job #\{job_id\}: Không tải được clip/ảnh hợp lệ nào từ \{len\(raw_media\)\} link\.\"\)",
+              r'            # 1\. Tải kho tư liệu[\s\S]*?raise RuntimeError\(f"Job #\{job_id\}: Không tải được clip/ảnh hợp lệ nào từ \{len\(raw_media\)\} link\."\)',
               lambda _: new_media_block,
               et,
               count=1,
@@ -1235,7 +1216,7 @@ jobs:
 
           p_ed.write_text(et, encoding="utf-8")
           py_compile.compile(str(p_ed), doraise=True)
-          print("[OK] 3/4 Da nang cap scripts/aga_editor.py len Pro Editor v3.")
+          print("[OK] 3/4 Da nang cap va kiem tra scripts/aga_editor.py.")
 
           # =====================================================================
           # 4. CAP NHAT PROMPT PRO V3 TRONG config/aga_prompts_4ai.json
@@ -1266,12 +1247,19 @@ jobs:
           )
 
           p_cfg.write_text(json.dumps(pdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-          print("[OK] 4/4 Da cap nhat config/aga_prompts_4ai.json len chuan Pro v3.")
+          json.loads(p_cfg.read_text(encoding="utf-8"))
+          print("[OK] 4/4 Da cap nhat va kiem tra config/aga_prompts_4ai.json.")
 
-          # Don sach __pycache__
+          # =====================================================================
+          # 5. CONG TU KIEM TRA CUOI CUNG (KHONG CANH BAO, KHONG LOI CU PHAP)
+          # =====================================================================
+          for py_file in ("scripts/aga_tts_v2.py", "scripts/aga_brain.py", "scripts/aga_editor.py"):
+              ast.parse(pathlib.Path(py_file).read_text(encoding="utf-8"))
+              py_compile.compile(py_file, doraise=True)
           for cache_dir in pathlib.Path("scripts").rglob("__pycache__"):
               shutil.rmtree(cache_dir, ignore_errors=True)
-          EOF
+          print("[VERIFY OK] Toan bo 4 file da vuot qua kiem tra cu phap nghiem ngat!")
+          EOF_PATCH
 
       - name: Commit & Push Pro v3 Upgrade
         run: |
