@@ -49,7 +49,7 @@ jobs:
           if ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -y && sudo apt-get install -y ffmpeg
           fi
-          pip install requests edge-tts Pillow
+          pip install requests edge-tts Pillow gTTS
 
       - name: Run AI Group Action Smoke Test
         run: |
