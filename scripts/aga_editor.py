@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """
-AI GROUP ACTION v5 - AI 2 PRO REMIX DIRECTOR & VISUAL-FIRST VIDEO EDITOR
-Nguyen tac cot loi:
-  1. Anchor + Smart Moment Bank Remix:
-     - Lay 1 nguon chu dao (ANCHOR: Shopee cho AFFILIATE, hoac FULL_ANCHOR Telegram cho KEO_FOLLOW).
-     - AI tu tra kho aga_moment_bank tren D1, chon 0-3 khoanh khac (HOOK_STOPPER / PROBLEM_MESSY /
-       SATISFYING_TRANSITION / AESTHETIC_VIBE) an khop nhat va tai tu Telegram Storage trong ~1 giay.
-     - Cam tuyet doi trao san pham khac loai vao bai AFFILIATE; ANCHOR luon giu >= 55% so canh.
-  2. Visual-First 1-1 Lock: Gemini XEM TRUC TIEP ca Anchor lan Moment -> viet loi thoai khoa cung tung giay.
-  3. Single-Voice Lock (Leda) + Unified Color Grade + Warm Lo-fi BGM + Semantic Audio-Visual QA + Mark-Used.
+AI GROUP ACTION v5.1 - AI 2 PRO REMIX DIRECTOR & VISUAL-FIRST VIDEO EDITOR
+Nang cap v5.1:
+  1. Khoa cung cho bai AFFILIATE:
+     - Toi da 1 khoanh khac MOMENT_BANK o Canh 1 (boi canh phong/Hook), cam tuyet doi do vat lac que (chau cay, ban phim, may in...).
+     - Tu Canh 2 den Canh cuoi (CTA) BAT BUOC 100% la ANCHOR (dung san pham Shopee dang ban).
+     - Cam chon canh xuong san xuat/kho hang bua bon neu da co canh trong phong that.
+  2. Auto-Retry Anchor-Only: Neu ban Remix lo bi Semantic QA cham FAILED, tu dong dung lai 1 lan bang 100% ANCHOR sach.
+  3. Sua chinh xac trang thai tra ve khi dry_run + QA FAILED (khong bao ao 1/1 VIDEO DAT CHUAN).
 """
 
 import argparse
@@ -987,12 +986,17 @@ class AGAEditor:
         max_moments: int = 3,
     ) -> List[Dict[str, Any]]:
         """
-        AI 2 tu tra kho aga_moment_bank tren D1 -> chon 0-3 khoanh khac an khop nhat
-        (Hook / Problem / Transition / Vibe) -> tai truc tiep tu Telegram Storage trong ~1 giay.
+        AI 2 tra kho aga_moment_bank tren D1 -> chon khoanh khac THUC SU AN KHOP.
+        Voi AFFILIATE: gioi han toi da 1 khoanh khac boi canh/Hook, cam nhap do vat khac loai.
         """
         if not self.downloader.tg_bot_token:
-            print("  [MOMENT BANK] Bo qua remix Moment Bank vi thieu TELEGRAM_BOT_TOKEN trong env cua Step 2.")
+            print("  [MOMENT BANK] Bo qua remix Moment Bank vi thieu TELEGRAM_BOT_TOKEN.")
             return []
+
+        content_type = str(job.get("content_type") or brief_ctx.get("content_type") or "KEO_FOLLOW").upper()
+        anchor_cat = str(brief_ctx.get("category") or job.get("category") or "DECOR").upper()
+        product_name = str(brief_ctx.get("product_name") or job.get("title_internal") or "")
+        effective_max = 1 if content_type == "AFFILIATE" else max_moments
 
         try:
             res = self.worker.get(
@@ -1010,12 +1014,21 @@ class AGAEditor:
             anchor_url_set.add(anchor_src_url)
         anchor_mid = brief_ctx.get("anchor_moment_id")
 
-        eligible = [
-            m for m in pool
-            if str(m.get("tg_file_id") or "").strip()
-            and str(m.get("source_url") or "").strip() not in anchor_url_set
-            and (anchor_mid is None or int(m["id"]) != int(anchor_mid))
-        ]
+        is_plant_product = anchor_cat == "CAY_CANH" or any(k in product_name.lower() for k in ("cây", "chậu", "hoa", "thủy sinh"))
+
+        eligible = []
+        for m in pool:
+            if not str(m.get("tg_file_id") or "").strip():
+                continue
+            if str(m.get("source_url") or "").strip() in anchor_url_set:
+                continue
+            if anchor_mid is not None and int(m["id"]) == int(anchor_mid):
+                continue
+            # Chan cung: khong lay canh can canh cay canh vao bai AFFILIATE ban do khong phai cay
+            if content_type == "AFFILIATE" and not is_plant_product and str(m.get("category") or "").upper() == "CAY_CANH":
+                continue
+            eligible.append(m)
+
         if not eligible:
             print("  [MOMENT BANK] Chua co khoanh khac phu hop nao ngoai video goc.")
             return []
@@ -1035,18 +1048,17 @@ class AGAEditor:
         ]
 
         sel_prompt = (
-            "Bạn là AI 2 Đạo diễn Remix Reels. Hãy chọn từ 0 đến 3 khoảnh khắc (Moment Bank) phù hợp NHẤT để ghép phụ trợ (làm Hook mở đầu, bối cảnh hoặc Vibe kết) cho Video Chủ Đạo (Anchor) bên dưới.\n"
-            "QUY TẮC BẮT BUỘC:\n"
-            "1. CHỈ chọn những khoảnh khắc có liên kết thị giác hoặc không gian hợp lý với chủ đề video chủ đạo (VD: video cây cảnh/decor phòng nên chọn cảnh góc phòng chill, ánh nắng, tưới cây, bàn làm việc gọn gàng; KHÔNG nhặt đại một đồ vật hoàn toàn lạc quẻ như phím chơi game vào video bán gương hay cây cảnh).\n"
-            "2. Nếu content_type='AFFILIATE': TUYỆT ĐỐI KHÔNG chọn khoảnh khắc quay một mẫu sản phẩm CÙNG LOẠI NHƯNG KHÁC KIỂU DÁNG (gây hiểu nhầm người mua). Chỉ chọn khoảnh khắc không gian, cảm xúc, chuyển cảnh hoặc lỗi sai bối cảnh.\n"
-            "3. Nếu trong kho KHÔNG có khoảnh khắc nào thực sự ăn khớp, trả về danh sách rỗng [] (thà không ghép còn hơn ghép lạc quẻ).\n"
+            f"Bạn là AI 2 Đạo diễn Remix Reels (chế độ khắt khe). Hãy chọn tối đa {effective_max} khoảnh khắc từ Moment Bank để ghép phụ trợ cho Video Chủ Đạo (Anchor).\n"
+            "QUY TẮC SẮT BẮT BUỘC:\n"
+            "1. Nếu content_type='AFFILIATE': CHỈ được chọn khoảnh khắc quay KHÔNG GIAN PHÒNG RỘNG/BỪA BỘN/BỐI CẢNH ĐỜI SỐNG để làm Cảnh 1 mở đầu nỗi đau. TUYỆT ĐỐI CẤM chọn bất kỳ clip nào quay cận cảnh 1 đồ vật/sản phẩm khác không liên quan (ví dụ: chậu cây cảnh, máy in nhiệt, phím joystick, đồ công nghệ, hộp đồ chơi...) vào bài bán gương/bàn ghế/nội thất.\n"
+            "2. Đọc thật kỹ mô tả 'desc' của từng moment. Nếu trong kho KHÔNG có khoảnh khắc nào thật sự khớp bối cảnh không gian với sản phẩm Anchor, BẮT BUỘC trả về danh sách rỗng [] (dùng 100% video gốc Anchor còn hay và sạch hơn gấp nhiều lần việc ghép lạc quẻ).\n"
             "Chỉ trả về 1 JSON thuần: "
-            '{"selected_moment_ids":[1,2],"reason":"1 câu giải thích ngắn"}'
+            '{"selected_moment_ids":[],"reason":"1 câu giải thích ngắn"}'
         )
         sel_input = {
-            "anchor_content_type": str(job.get("content_type") or brief_ctx.get("content_type") or "KEO_FOLLOW"),
-            "anchor_product_or_topic": str(brief_ctx.get("product_name") or job.get("title_internal") or ""),
-            "anchor_category": str(brief_ctx.get("category") or job.get("category") or "DECOR"),
+            "anchor_content_type": content_type,
+            "anchor_product_or_topic": product_name,
+            "anchor_category": anchor_cat,
             "anchor_angle": brief_ctx.get("ai4_angle_brief") or {},
             "available_moments": catalog,
         }
@@ -1056,13 +1068,13 @@ class AGAEditor:
             sel_res = self.gemini.call_json(
                 sel_prompt,
                 [{"text": json.dumps(sel_input, ensure_ascii=False)}],
-                temperature=0.15,
+                temperature=0.1,
             )
             raw_ids = sel_res.get("selected_moment_ids") or []
-            chosen_ids = [int(x) for x in raw_ids if str(x).isdigit()][:max_moments]
+            chosen_ids = [int(x) for x in raw_ids if str(x).isdigit()][:effective_max]
             print(f"  [MOMENT BANK] AI 2 chon {len(chosen_ids)} khoanh khac phu tro: {chosen_ids} ({sel_res.get('reason', '')})")
         except Exception as exc:
-            print(f"  [WARN] Loi chon Moment Bank ({exc}) -> bo qua phu tro, dung 100% Anchor.")
+            print(f"  [WARN] Loi chon Moment Bank ({exc}) -> dung 100% Anchor.")
             return []
 
         if not chosen_ids:
@@ -1107,9 +1119,9 @@ class AGAEditor:
         work_dir: Path,
     ) -> Dict[str, Any]:
         """
-        TRAI TIM PRO REMIX v5:
-        Gemini XEM TRUC TIEP ca video ANCHOR lan cac clip MOMENT_BANK tu Telegram Storage
-        -> Loc canh xau -> Lap dan y 4 nhip & viet 5-7 canh loi thoai KHOP 100% HINH ANH.
+        TRAI TIM PRO REMIX v5.1:
+        Gemini XEM TRUC TIEP cac clip -> Loc bo canh xuong/kho hang -> Viet 5-6 canh khoa 1-1.
+        Rao chan cung phia Python: Bai AFFILIATE cam tuyet doi MOMENT_BANK o Canh 2..Canh cuoi (CTA).
         """
         brief_ctx = script_data.get("brief_context") or {}
         content_type = str(job.get("content_type") or brief_ctx.get("content_type") or "KEO_FOLLOW").upper()
@@ -1122,17 +1134,20 @@ class AGAEditor:
         sys_prompt = (
             "Bạn là AI 2 — Đạo diễn Pro Remix kiêm Biên kịch Visual-First cho kênh 'Trang Trí Nhà Đẹp' (Facebook Reels Việt Nam).\n"
             "NHIỆM VỤ BẮT BUỘC:\n"
-            "1. XEM THẬT KỸ từng giây của các video ANCHOR (chủ đạo) và MOMENT_BANK (khoảnh khắc phụ trợ từ MXH nếu có).\n"
-            "2. THẨM ĐỊNH THẨM MỸ (Aesthetic Gate): Chấm aesthetic_score (1-10) cho video ANCHOR. Bỏ qua các đoạn quay xưởng bừa bộn/chữ rác. Chỉ trả aesthetic_passed=false nếu TOÀN BỘ ANCHOR quá xấu không lấy được cảnh sạch.\n"
-            "3. DỰNG KỊCH BẢN REMIX 4 NHỊP KHÓA 1-1 (5 đến 7 cảnh, tổng 16–24 giây):\n"
-            "   - Nhịp 1 (Cảnh 1, 0–3s — Hook níu mắt): Chọn cảnh chuyển động đẹp/ấn tượng nhất (có thể dùng clip MOMENT_BANK vai trò HOOK_STOPPER/PROBLEM_MESSY nếu ăn khớp mạch chuyện, HOẶC cảnh đắt nhất của ANCHOR) + câu Hook gây tò mò ngay lập tức.\n"
-            "   - Nhịp 2–3 (Thân bài — Nhân vật chính): Ít nhất 55% số cảnh (tối thiểu 3–4 cảnh) BẮT BUỘC dùng clip_role='ANCHOR' để trình diễn rõ sản phẩm/không gian chủ đạo.\n"
-            "   - Nhịp 4 (Cảnh kết): Cảnh đẹp nhất của ANCHOR hoặc MOMENT_BANK (AESTHETIC_VIBE) nối mượt thành quả.\n"
-            "   - Không bắt buộc dùng hết các clip MOMENT_BANK nếu thấy cảnh đó không hợp mạch kể — chất lượng và sự tự nhiên là ưu tiên số 1.\n"
-            "   - MỖI CẢNH: Chọn [visual_start_sec, visual_end_sec] sạch (1.8–4.0 giây), ghi đúng what_is_actually_shown, và viết câu thoại voiceover TỪ 6 ĐẾN 10 TỪ TIẾNG VIỆT khớp 100% với đúng cảnh đang chiếu.\n"
-            "   - TUYỆT ĐỐI CẤM BỊA ĐẶT (hình sao nói vậy), CẤM văn mẫu sáo rỗng ('chỉ vài chục cành', 'sản phẩm tuyệt vời'), CẤM gắn URL/link trong lời thoại hay caption.\n"
-            "   - Nếu content_type='KEO_FOLLOW': chia sẻ mẹo decor/cảm hứng không gian cuốn hút, câu cuối gợi mở tương tác tự nhiên.\n"
-            "   - Nếu content_type='AFFILIATE': nhấn đúng công dụng nhìn thấy trên video ANCHOR, câu cuối gợi nhẹ tự nhiên (VD: 'Ai ưng mẫu này mình để ở bình luận nhé').\n\n"
+            "1. XEM THẬT KỸ từng giây của các video ANCHOR (chủ đạo) và MOMENT_BANK (nếu có).\n"
+            "2. THẨM ĐỊNH THẨM MỸ & LỌC CẢNH XẤU:\n"
+            "   - Chấm aesthetic_score (1-10) cho video ANCHOR.\n"
+            "   - TUYỆT ĐỐI BỎ QUA các clip/đoạn quay trong xưởng gỗ bừa bộn, kho hàng, nền xi măng bẩn hoặc người bán hàng đứng cầm sản phẩm tại xưởng nếu đã có clip quay sản phẩm đặt gọn đẹp trong phòng thật.\n"
+            "   - Chỉ trả aesthetic_passed=false nếu TOÀN BỘ ANCHOR quá xấu không lấy được cảnh sạch.\n"
+            "3. DỰNG KỊCH BẢN KHÓA 1-1 (5 đến 6 cảnh, tổng 14–22 giây):\n"
+            "   - QUY TẮC CỨNG CHO BÀI AFFILIATE:\n"
+            "     • Cảnh cuối cùng (cảnh chốt CTA) BẮT BUỘC phải là clip ANCHOR quay rõ sản phẩm đẹp nhất trong phòng — TUYỆT ĐỐI CẤM dùng MOMENT_BANK ở cảnh cuối.\n"
+            "     • Chỉ được dùng MOMENT_BANK ở Cảnh 1 (Hook bối cảnh) NẾU cảnh đó thực sự ăn khớp mạch chuyện; từ Cảnh 2 đến Cảnh cuối dùng 100% ANCHOR.\n"
+            "     • Nếu clip MOMENT_BANK đi kèm bị lệch chủ đề (quay vật thể khác), BỎ QUA hoàn toàn clip đó và dùng 100% ANCHOR.\n"
+            "   - MỖI CẢNH: Chọn [visual_start_sec, visual_end_sec] sạch (2.0–3.8 giây), ghi trung thực what_is_actually_shown, và viết voiceover 6–10 từ tiếng Việt KHỚP 100% kích thước, màu sắc, hành động đang thấy (không được nói 'nhỏ gọn' trên cảnh vật to lớn, không nói 'phòng tối' trên cảnh cận khung gỗ sáng).\n"
+            "   - CẤM văn mẫu sáo rỗng ('chỉ vài chục cành', 'sản phẩm tuyệt vời'), CẤM gắn URL/link.\n"
+            "   - Nếu content_type='AFFILIATE': câu cuối gợi nhẹ tự nhiên trên chính hình ảnh sản phẩm (VD: 'Ai ưng mẫu gương này mình để ở bình luận nhé').\n"
+            "   - Nếu content_type='KEO_FOLLOW': chia sẻ cảm hứng/mẹo decor cuốn hút, câu cuối gợi mở tương tác tự nhiên.\n\n"
             "CHỈ TRẢ VỀ 1 JSON THUẦN ĐÚNG SCHEMA:\n"
             '{"aesthetic_passed":true,"aesthetic_score":8.5,"aesthetic_notes":"...","title_internal":"...","hook_banner_text":"4-7 từ cực gắt khớp Cảnh 1","caption_text":"2-3 dòng tự nhiên, không chứa link","hashtags":["#trangtrinhadep","#decorphong","#noithat"],"bgm_mood":"lofi_warm_acoustic","visual_scenes":[{"scene_index":1,"clip_id":"anchor_01","visual_start_sec":0.0,"visual_end_sec":3.0,"what_is_actually_shown":"...","voiceover":"6-10 từ khớp đúng cảnh này","on_screen_text":"4-7 từ nổi bật","motion_effect":"zoom_in_slow"}]}'
         )
@@ -1178,8 +1193,8 @@ class AGAEditor:
         res: Dict[str, Any] = {}
         if video_attached > 0:
             try:
-                print(f"  [PRO REMIX v5] Dang cho Gemini xem truc tiep {video_attached} clip ({total_b64_bytes / 1024:.0f} KB)...")
-                res = self.gemini.call_json(sys_prompt, video_parts, temperature=0.3)
+                print(f"  [PRO REMIX v5.1] Dang cho Gemini xem truc tiep {video_attached} clip ({total_b64_bytes / 1024:.0f} KB)...")
+                res = self.gemini.call_json(sys_prompt, video_parts, temperature=0.25)
             except Exception as exc:
                 print(f"  [WARN] Gemini xem MP4 truc tiep gap loi ({exc}) -> chuyen sang Storyboard khung hinh.")
 
@@ -1187,11 +1202,12 @@ class AGAEditor:
             sb_parts = [
                 {"text": "THÔNG TIN NGỮ CẢNH & KHO CLIP REMIX:\n" + json.dumps(meta_payload, ensure_ascii=False)}
             ] + self._build_storyboard_parts(clips, work_dir)
-            print("  [PRO REMIX v5] Dang phan tich Storyboard tung moc giay...")
-            res = self.gemini.call_json(sys_prompt, sb_parts, temperature=0.3)
+            print("  [PRO REMIX v5.1] Dang phan tich Storyboard tung moc giay...")
+            res = self.gemini.call_json(sys_prompt, sb_parts, temperature=0.25)
 
         clip_map = {c["clip_id"]: c for c in clips}
-        anchor_ids = [c["clip_id"] for c in clips if c.get("clip_role") == "ANCHOR"] or list(clip_map.keys())
+        anchor_clips_only = [c for c in clips if c.get("clip_role") == "ANCHOR"] or clips
+        anchor_ids = [c["clip_id"] for c in anchor_clips_only]
         clean_scenes: List[Dict[str, Any]] = []
         motions = ("zoom_in_slow", "pan_gentle", "zoom_out_slow")
 
@@ -1225,7 +1241,25 @@ class AGAEditor:
             )
 
         if len(clean_scenes) < 3:
-            raise RuntimeError("Pro Remix v5 khong tao duoc du canh khop hinh (>= 3 canh).")
+            raise RuntimeError("Pro Remix v5.1 khong tao duoc du canh khop hinh (>= 3 canh).")
+
+        # RAO CHAN CUNG PHIA CODE CHO BAI AFFILIATE:
+        # Tu Canh 2 den Canh cuoi (dac biet Canh chot CTA) tuyet doi khong duoc la MOMENT_BANK
+        if content_type == "AFFILIATE":
+            best_anchor = max(anchor_clips_only, key=lambda c: (0 if c.get("is_from_image") else 1, float(c.get("duration_sec") or 0.0)))
+            for s_i, sc in enumerate(clean_scenes):
+                if s_i >= 1 and sc["clip_role"] == "MOMENT_BANK":
+                    ba_dur = float(best_anchor["duration_sec"])
+                    new_st = round(max(0.0, ba_dur - 3.2), 2) if s_i == len(clean_scenes) - 1 else round(min(2.0, max(0.0, ba_dur - 3.0)), 2)
+                    print(
+                        f"  [HARD GUARD v5.1] Canh {sc['scene_index']} (AFFILIATE) bi gan {sc['clip_id']} (MOMENT_BANK) "
+                        f"-> tu dong ep ve ANCHOR {best_anchor['clip_id']} ({new_st:.1f}-{ba_dur:.1f}s) de tranh lech san pham!"
+                    )
+                    sc["clip_id"] = best_anchor["clip_id"]
+                    sc["clip_role"] = "ANCHOR"
+                    sc["moment_id"] = None
+                    sc["visual_start_sec"] = new_st
+                    sc["visual_end_sec"] = round(ba_dur, 2)
 
         res["visual_scenes"] = clean_scenes
         res["caption_text"] = URL_REGEX.sub("", str(res.get("caption_text") or job.get("caption_text") or "")).strip()
@@ -1538,7 +1572,7 @@ class AGAEditor:
                     "Bạn là chuyên viên kiểm duyệt chất lượng Reels (Audio-Visual Alignment QA).\n"
                     "Dưới đây là khung hình chụp giữa mỗi phân cảnh của video thành phẩm kèm ĐÚNG câu thoại đang phát tại giây đó.\n"
                     "Hãy chấm alignment_score (1-10) và kiểm tra:\n"
-                    "1. Hình ảnh có khớp ngữ nghĩa với câu thoại không (không mâu thuẫn trắng trợn giữa lời và hình)?\n"
+                    "1. Hình ảnh có khớp ngữ nghĩa với câu thoại không (không mâu thuẫn trắng trợn giữa lời và hình, không chèn sản phẩm lạ vào bài quảng cáo)?\n"
                     "2. Phụ đề có rõ nét, không bị cắt ngoài viền màn hình, không có màn hình đen?\n"
                     "Chỉ trả về 1 JSON thuần: "
                     '{"passed":true,"alignment_score":8.5,"notes":"nhận xét ngắn gọn 1 câu"}'
@@ -1574,12 +1608,103 @@ class AGAEditor:
         except Exception as exc:
             return "SKIPPED", f"QA bỏ qua do lỗi API ({exc}), ffprobe hợp lệ {meta['duration']:.1f}s."
 
+    def _execute_render_pass(
+        self,
+        clips: List[Dict[str, Any]],
+        job: Dict[str, Any],
+        script_data: Dict[str, Any],
+        pass_dir: Path,
+        final_mp4: Path,
+        dry_run: bool,
+    ) -> Dict[str, Any]:
+        """Thuc thi tron ven 1 luot dung (Phan tich -> TTS -> FFmpeg -> Semantic QA) trong thu muc rieng."""
+        pass_dir.mkdir(parents=True, exist_ok=True)
+        brief_ctx = script_data.get("brief_context") or {}
+        job_id = int(job["id"])
+
+        vplan = self._analyze_and_write_remix_script(clips, job, script_data, pass_dir)
+        aes_score = float(vplan.get("aesthetic_score") or 7.5)
+        aes_passed = bool(vplan.get("aesthetic_passed", True)) and aes_score >= 5.5
+        print(f"  [AESTHETIC GATE] Diem hinh anh Anchor: {aes_score:.1f}/10 | Dat: {aes_passed} | {vplan.get('aesthetic_notes', '')}")
+        if not aes_passed:
+            return {
+                "aes_passed": False,
+                "aes_score": aes_score,
+                "aes_notes": str(vplan.get("aesthetic_notes") or "Video goc xau/roi"),
+            }
+
+        visual_scenes = vplan["visual_scenes"]
+        used_moment_ids = set()
+        if brief_ctx.get("anchor_moment_id"):
+            used_moment_ids.add(int(brief_ctx["anchor_moment_id"]))
+
+        anchor_scene_cnt = 0
+        moment_scene_cnt = 0
+        for sc in visual_scenes:
+            if sc.get("clip_role") == "MOMENT_BANK":
+                moment_scene_cnt += 1
+                if sc.get("moment_id"):
+                    used_moment_ids.add(int(sc["moment_id"]))
+            else:
+                anchor_scene_cnt += 1
+            print(
+                f"    - Canh {sc['scene_index']} [{sc['clip_id']} | {sc['clip_role']} | "
+                f"{sc['visual_start_sec']:.1f}-{sc['visual_end_sec']:.1f}s]: \"{sc['voiceover']}\" "
+                f"(Hinh: {sc['what_is_actually_shown'][:65]})"
+            )
+
+        voiceover_wav, tts_timestamps, total_dur, used_eng = synthesize_scene_voiceover(
+            visual_scenes, self.seed["brand_kit"]["audio"], pass_dir
+        )
+        avg_wps = round(sum(x["word_count"] for x in tts_timestamps) / max(total_dur, 0.1), 2)
+        print(
+            f"  [TTS v5.1] Tong thoi luong: {total_dur:.2f}s (+0.55s duoi) | Engine: {used_eng} | "
+            f"Toc do: {avg_wps} tu/giay | Remix: {anchor_scene_cnt} Anchor + {moment_scene_cnt} Moment"
+        )
+
+        if not dry_run:
+            self.worker.patch(
+                f"/api/video-jobs/{job_id}",
+                {
+                    "status": "EDITING",
+                    "scene_tags_json": visual_scenes,
+                    "tts_timestamps_json": tts_timestamps,
+                    "duration_sec": total_dur,
+                },
+            )
+
+        clean_spec = self._build_locked_spec(vplan, clips, tts_timestamps, total_dur)
+        self._render_ffmpeg(clean_spec, clips, voiceover_wav, pass_dir, final_mp4)
+        final_info = ffprobe_media(final_mp4)
+        print(
+            f"  [RENDER] Xuat thanh cong {final_mp4.name} "
+            f"({final_info['width']}x{final_info['height']}, {final_info['duration']:.2f}s, "
+            f"{final_mp4.stat().st_size / (1024 * 1024):.2f} MB)"
+        )
+
+        qa_status, qa_notes = self._run_visual_qa(final_mp4, tts_timestamps, pass_dir)
+        print(f"  [SEMANTIC QA] {qa_status}: {qa_notes}")
+
+        return {
+            "aes_passed": True,
+            "vplan": vplan,
+            "visual_scenes": visual_scenes,
+            "tts_timestamps": tts_timestamps,
+            "clean_spec": clean_spec,
+            "final_info": final_info,
+            "qa_status": qa_status,
+            "qa_notes": qa_notes,
+            "anchor_scene_cnt": anchor_scene_cnt,
+            "moment_scene_cnt": moment_scene_cnt,
+            "used_moment_ids": used_moment_ids,
+        }
+
     def process_job(self, job: Dict[str, Any], dry_run: bool = False) -> bool:
         job_id = int(job["id"])
         script_id = int(job["script_id"])
         brief_id = job.get("brief_id")
         title = job.get("title_internal") or f"Job #{job_id}"
-        print(f"\n=== [AI 2 PRO REMIX v5] XU LY VIDEO JOB #{job_id}: {title} ===")
+        print(f"\n=== [AI 2 PRO REMIX v5.1] XU LY VIDEO JOB #{job_id}: {title} ===")
 
         if not dry_run:
             self.worker.patch(f"/api/video-jobs/{job_id}", {"status": "TAGGING"})
@@ -1603,21 +1728,19 @@ class AGAEditor:
             real_anchors = [c for c in anchor_clips if not c.get("is_from_image", False)]
             real_dur = sum(float(c.get("duration_sec") or 0.0) for c in real_anchors)
             if len(real_anchors) >= 1 and real_dur >= 8.0 and len(real_anchors) < len(anchor_clips):
-                print(f"  [ANCHOR FILTER v5] Da co {real_dur:.1f}s video dong that -> loai bo {len(anchor_clips) - len(real_anchors)} anh tinh.")
+                print(f"  [ANCHOR FILTER v5.1] Da co {real_dur:.1f}s video dong that -> loai bo {len(anchor_clips) - len(real_anchors)} anh tinh.")
                 anchor_clips = real_anchors
             if not anchor_clips:
                 raise RuntimeError(f"Job #{job_id}: Khong tai duoc clip/anh hop le nao tu {len(raw_media)} link.")
 
             moment_clips = self._fetch_matching_moments(job, brief_ctx, raw_media, work_dir, max_moments=3)
             all_clips = anchor_clips[:3] + moment_clips
+            final_mp4 = self.output_dir / f"job_{job_id}.mp4"
 
-            vplan = self._analyze_and_write_remix_script(all_clips, job, script_data, work_dir)
-            aes_score = float(vplan.get("aesthetic_score") or 7.5)
-            aes_passed = bool(vplan.get("aesthetic_passed", True)) and aes_score >= 5.5
-            print(f"  [AESTHETIC GATE] Diem hinh anh Anchor: {aes_score:.1f}/10 | Dat: {aes_passed} | {vplan.get('aesthetic_notes', '')}")
-
-            if not aes_passed:
-                reason = f"Aesthetic Gate loai ({aes_score:.1f}/10): {vplan.get('aesthetic_notes', 'Video goc xau/roi')}"
+            # Luot 1: Dung theo ke hoach Remix (Anchor + Moment Bank neu co)
+            res = self._execute_render_pass(all_clips, job, script_data, work_dir / "pass_1", final_mp4, dry_run)
+            if not res["aes_passed"]:
+                reason = f"Aesthetic Gate loai ({res['aes_score']:.1f}/10): {res['aes_notes']}"
                 print(f"  [VETO] {reason}")
                 if not dry_run:
                     self.worker.patch(f"/api/video-jobs/{job_id}", {"status": "FAILED", "error_message": reason})
@@ -1626,58 +1749,19 @@ class AGAEditor:
                     self.worker.notify("URGENT", f"⚠️ AI 2 TỪ CHỐI VIDEO GỐC XẤU (Job #{job_id})\n• {title}\n• {reason}")
                 return False
 
-            visual_scenes = vplan["visual_scenes"]
-            used_moment_ids = set()
-            if brief_ctx.get("anchor_moment_id"):
-                used_moment_ids.add(int(brief_ctx["anchor_moment_id"]))
+            # Tu chua loi: Neu ban Remix bi Semantic QA cham FAILED va co dung Moment Bank -> dung lai 100% ANCHOR
+            if res["qa_status"] == "FAILED" and res["moment_scene_cnt"] > 0:
+                print("  [AUTO-RETRY v5.1] Ban Remix khong dat Semantic QA -> tu dong dung lai bang 100% ANCHOR sach (bo Moment Bank)!")
+                res = self._execute_render_pass(anchor_clips[:3], job, script_data, work_dir / "pass_2", final_mp4, dry_run)
+                if not res["aes_passed"]:
+                    return False
 
-            anchor_scene_cnt = 0
-            moment_scene_cnt = 0
-            for sc in visual_scenes:
-                if sc.get("clip_role") == "MOMENT_BANK":
-                    moment_scene_cnt += 1
-                    if sc.get("moment_id"):
-                        used_moment_ids.add(int(sc["moment_id"]))
-                else:
-                    anchor_scene_cnt += 1
-                print(
-                    f"    - Canh {sc['scene_index']} [{sc['clip_id']} | {sc['clip_role']} | "
-                    f"{sc['visual_start_sec']:.1f}-{sc['visual_end_sec']:.1f}s]: \"{sc['voiceover']}\" "
-                    f"(Hinh: {sc['what_is_actually_shown'][:60]})"
-                )
-
-            voiceover_wav, tts_timestamps, total_dur, used_eng = synthesize_scene_voiceover(
-                visual_scenes, self.seed["brand_kit"]["audio"], work_dir
-            )
-            avg_wps = round(sum(x["word_count"] for x in tts_timestamps) / max(total_dur, 0.1), 2)
-            print(
-                f"  [TTS v5] Tong thoi luong: {total_dur:.2f}s (+0.55s duoi) | Engine: {used_eng} | "
-                f"Toc do: {avg_wps} tu/giay | Remix: {anchor_scene_cnt} Anchor + {moment_scene_cnt} Moment"
-            )
-
-            if not dry_run:
-                self.worker.patch(
-                    f"/api/video-jobs/{job_id}",
-                    {
-                        "status": "EDITING",
-                        "scene_tags_json": visual_scenes,
-                        "tts_timestamps_json": tts_timestamps,
-                        "duration_sec": total_dur,
-                    },
-                )
-
-            clean_spec = self._build_locked_spec(vplan, all_clips, tts_timestamps, total_dur)
-            final_mp4 = self.output_dir / f"job_{job_id}.mp4"
-            self._render_ffmpeg(clean_spec, all_clips, voiceover_wav, work_dir, final_mp4)
-            final_info = ffprobe_media(final_mp4)
-            print(
-                f"  [RENDER] Xuat thanh cong {final_mp4.name} "
-                f"({final_info['width']}x{final_info['height']}, {final_info['duration']:.2f}s, "
-                f"{final_mp4.stat().st_size / (1024 * 1024):.2f} MB)"
-            )
-
-            qa_status, qa_notes = self._run_visual_qa(final_mp4, tts_timestamps, work_dir)
-            print(f"  [SEMANTIC QA] {qa_status}: {qa_notes}")
+            vplan = res["vplan"]
+            clean_spec = res["clean_spec"]
+            final_info = res["final_info"]
+            qa_status = res["qa_status"]
+            qa_notes = res["qa_notes"]
+            used_moment_ids = res["used_moment_ids"]
 
             final_title = str(vplan.get("title_internal") or title).strip()
             final_caption = str(vplan.get("caption_text") or job.get("caption_text") or "").strip()
@@ -1737,6 +1821,10 @@ class AGAEditor:
                     )
                     return False
 
+            if qa_status == "FAILED":
+                print(f"  [STOP] Job #{job_id} khong dat Semantic QA ({qa_notes}) -> khong tinh la dat chuan.")
+                return False
+
             return True
 
     def run(self, job_id: Optional[int] = None, max_jobs: int = 2, dry_run: bool = False) -> None:
@@ -1777,7 +1865,7 @@ class AGAEditor:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AI Group Action - AI 2 Pro Remix Director v5")
+    parser = argparse.ArgumentParser(description="AI Group Action - AI 2 Pro Remix Director v5.1")
     parser.add_argument("--job-id", type=int, default=None, help="Chi dung duy nhat 1 job ID cu the")
     parser.add_argument("--max-jobs", type=int, default=2, help="So video toi da dung moi phien chay")
     parser.add_argument("--output-dir", default="out", help="Thu muc luu file MP4 thanh pham")
