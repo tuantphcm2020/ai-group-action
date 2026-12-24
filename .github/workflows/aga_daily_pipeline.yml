@@ -44,30 +44,47 @@ jobs:
       META_PAGE_ACCESS_TOKEN: ${{ secrets.META_PAGE_ACCESS_TOKEN }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      TELEGRAM_STORAGE_CHAT_ID: ${{ secrets.TELEGRAM_STORAGE_CHAT_ID }}
       DL_SERVER_URL: ${{ secrets.DL_SERVER_URL }}
+      PYTHONUNBUFFERED: "1"
 
     steps:
-      - name: Checkout repository
+      - name: "Checkout repository"
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
+      - name: "Setup Python 3.11"
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Verify FFmpeg & Install Python dependencies
+      - name: "Verify FFmpeg & Install Python dependencies"
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update -y && sudo apt-get install -y --no-install-recommends ffmpeg
+            export DEBIAN_FRONTEND=noninteractive
+            export NEEDRESTART_MODE=a
+            sudo -E apt-get update \
+              -o Acquire::ForceIPv4=true \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::Retries=2 \
+              -o DPkg::Lock::Timeout=60
+            sudo -E apt-get install -y --no-install-recommends \
+              -o Acquire::ForceIPv4=true \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::Retries=2 \
+              -o DPkg::Lock::Timeout=60 \
+              -o Dpkg::Options::="--force-confdef" \
+              -o Dpkg::Options::="--force-confold" \
+              ffmpeg
           fi
-          python -m pip install --upgrade pip
-          pip install requests edge-tts Pillow yt-dlp gTTS
+          ffmpeg -version | head -n 1
+          python -m pip install --no-cache-dir --timeout 30 --upgrade pip
+          python -m pip install --no-cache-dir --timeout 30 requests edge-tts Pillow yt-dlp gTTS
 
-      - name: Step 1 - AI Brain (AI 4 -> AI 1 <-> AI 3)
+      - name: "Step 1 - AI Brain (AI 4 -> AI 1 <-> AI 3)"
         run: python scripts/aga_brain.py --mode daily
 
-      - name: Step 2 - AI 2 Auto Video Editor
+      - name: "Step 2 - AI 2 Auto Video Editor (Pro Remix v5)"
         run: |
           PROFILE="${{ github.event.inputs.render_profile || 'standard_1080p' }}"
           DRY_FLAG=""
@@ -76,7 +93,7 @@ jobs:
           fi
           python scripts/aga_editor.py --max-jobs 1 --render-profile "$PROFILE" --output-dir out $DRY_FLAG
 
-      - name: Step 3 - AI 3 Publish Reels to Meta Graph API
+      - name: "Step 3 - AI 3 Publish Reels to Meta Graph API"
         run: |
           EXTRA_FLAGS=""
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
@@ -87,7 +104,7 @@ jobs:
           fi
           python scripts/aga_publisher.py --max-publish 1 --output-dir out $EXTRA_FLAGS
 
-      - name: Upload video artifact when dry_run is enabled
+      - name: "Upload video artifact when dry_run is enabled"
         if: ${{ github.event.inputs.dry_run == 'true' }}
         uses: actions/upload-artifact@v4
         with:
