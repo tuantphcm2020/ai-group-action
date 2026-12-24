@@ -76,6 +76,7 @@ jobs:
 
           import requests
 
+          HTTPS_SCHEME = "https" + "://"
           VALID_ROLES = {
               "HOOK_STOPPER",
               "PROBLEM_MESSY",
@@ -258,7 +259,7 @@ jobs:
               def _discover_models(self, api_key: str) -> List[str]:
                   if api_key in self._model_cache:
                       return self._model_cache[api_key]
-                  base = "[https://generativelanguage.googleapis.com/v1beta/models](https://generativelanguage.googleapis.com/v1beta/models)"
+                  base = f"{HTTPS_SCHEME}[generativelanguage.googleapis.com/v1beta/models](https://generativelanguage.googleapis.com/v1beta/models)"
                   try:
                       r = requests.get(
                           f"{base}?key={urllib.parse.quote(api_key, safe='')}&pageSize=100",
@@ -308,9 +309,9 @@ jobs:
                       idx = (self.cursor + offset) % len(self.keys)
                       api_key = self.keys[idx]
                       models = self._discover_models(api_key)
-                      bases = ["[https://generativelanguage.googleapis.com/v1beta/models](https://generativelanguage.googleapis.com/v1beta/models)"]
+                      bases = [f"{HTTPS_SCHEME}[generativelanguage.googleapis.com/v1beta/models](https://generativelanguage.googleapis.com/v1beta/models)"]
                       if api_key.startswith("AQ."):
-                          bases.append("[https://aiplatform.googleapis.com/v1/publishers/google/models](https://aiplatform.googleapis.com/v1/publishers/google/models)")
+                          bases.append(f"{HTTPS_SCHEME}[aiplatform.googleapis.com/v1/publishers/google/models](https://aiplatform.googleapis.com/v1/publishers/google/models)")
 
                       for base in bases:
                           key_rejected = False
@@ -600,9 +601,10 @@ jobs:
               caption: str,
           ) -> Dict[str, Any]:
               """Day clip len Telegram Storage va xac minh ngay getFile thanh cong (< 20 MB)."""
+              tg_api_base = f"{HTTPS_SCHEME}api.telegram.org/bot{tg_token}"
               with mp4_path.open("rb") as f:
                   r_up = requests.post(
-                      f"[https://api.telegram.org/bot](https://api.telegram.org/bot){tg_token}/sendVideo",
+                      f"{tg_api_base}/sendVideo",
                       data={
                           "chat_id": tg_storage_chat_id,
                           "caption": caption[:1000],
@@ -625,14 +627,14 @@ jobs:
               unique_id = str(media_obj.get("file_unique_id") or "")
 
               r_gf = requests.get(
-                  f"[https://api.telegram.org/bot](https://api.telegram.org/bot){tg_token}/getFile",
+                  f"{tg_api_base}/getFile",
                   params={"file_id": file_id},
                   timeout=25,
               )
               gf_js = r_gf.json()
               if not r_gf.ok or not gf_js.get("ok") or not (gf_js.get("result") or {}).get("file_path"):
                   requests.post(
-                      f"[https://api.telegram.org/bot](https://api.telegram.org/bot){tg_token}/deleteMessage",
+                      f"{tg_api_base}/deleteMessage",
                       json={"chat_id": tg_storage_chat_id, "message_id": msg_id},
                       timeout=15,
                   )
@@ -1018,20 +1020,23 @@ jobs:
 
           import requests
 
+          S = "https" + "://"
           sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
           target = pathlib.Path("scripts/aga_moment_curator.py")
-          ast.parse(target.read_text(encoding="utf-8"))
+          raw_src = target.read_text(encoding="utf-8")
+          assert "](http" not in raw_src, "Phat hien chuoi Markdown link bi dinh trong scripts/aga_moment_curator.py!"
+          ast.parse(raw_src)
           py_compile.compile(str(target), doraise=True)
-          print("[TEST 1/5] AST & py_compile scripts/aga_moment_curator.py: PASS (0 canh bao).")
+          print("[TEST 1/5] AST, py_compile & kiem tra URL sach: PASS (0 canh bao).")
 
           import aga_moment_curator as mc
 
-          assert mc.detect_platform("[https://v.douyin.com/abc/](https://v.douyin.com/abc/)") == "DOUYIN"
-          assert mc.detect_platform("[https://www.tiktok.com/@decor/video/123](https://www.tiktok.com/@decor/video/123)") == "TIKTOK"
-          assert mc.detect_platform("[https://www.facebook.com/reel/999](https://www.facebook.com/reel/999)") == "REELS"
-          assert mc.detect_platform("[https://www.pinterest.com/pin/123456/](https://www.pinterest.com/pin/123456/)") == "PINTEREST"
-          h1 = mc.make_moment_hash("[https://x.com/v1](https://x.com/v1)", "MOMENT", 1.0, 4.0)
-          h2 = mc.make_moment_hash("[https://x.com/v1](https://x.com/v1)", "MOMENT", 1.0, 4.0)
+          assert mc.detect_platform(S + "[v.douyin.com/abc/](https://v.douyin.com/abc/)") == "DOUYIN"
+          assert mc.detect_platform(S + "[www.tiktok.com/@decor/video/123](https://www.tiktok.com/@decor/video/123)") == "TIKTOK"
+          assert mc.detect_platform(S + "[www.facebook.com/reel/999](https://www.facebook.com/reel/999)") == "REELS"
+          assert mc.detect_platform(S + "[www.pinterest.com/pin/123456/](https://www.pinterest.com/pin/123456/)") == "PINTEREST"
+          h1 = mc.make_moment_hash(S + "[x.com/v1](https://x.com/v1)", "MOMENT", 1.0, 4.0)
+          h2 = mc.make_moment_hash(S + "[x.com/v1](https://x.com/v1)", "MOMENT", 1.0, 4.0)
           assert len(h1) == 24 and h1 == h2
           print("[TEST 2/5] Platform detection & hash dedupe: PASS.")
 
@@ -1076,7 +1081,7 @@ jobs:
                       "/api/moments",
                       {
                           "source_platform": "PINTEREST",
-                          "source_url": f"[https://www.pinterest.com/pin/test](https://www.pinterest.com/pin/test)_{ts_tag}/",
+                          "source_url": f"{S}[www.pinterest.com/pin/test](https://www.pinterest.com/pin/test)_{ts_tag}/",
                           "source_video_hash": f"test_p2_{ts_tag}",
                           "clip_type": "MOMENT",
                           "moment_role": "AESTHETIC_VIBE",
@@ -1102,7 +1107,7 @@ jobs:
                   worker.delete(f"/api/moments/{mom_id}")
               if tg_msg_id and tg_token and tg_storage:
                   requests.post(
-                      f"[https://api.telegram.org/bot](https://api.telegram.org/bot){tg_token}/deleteMessage",
+                      f"{S}api.telegram.org/bot{tg_token}/deleteMessage",
                       json={"chat_id": tg_storage, "message_id": tg_msg_id},
                       timeout=15,
                   )
