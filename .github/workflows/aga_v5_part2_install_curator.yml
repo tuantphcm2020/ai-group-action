@@ -9,6 +9,7 @@ permissions:
 jobs:
   install_and_test_curator:
     runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,10 +22,25 @@ jobs:
       - name: Ensure FFmpeg & Python Dependencies
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq ffmpeg
+            export DEBIAN_FRONTEND=noninteractive
+            export NEEDRESTART_MODE=a
+            sudo -E apt-get update \
+              -o Acquire::ForceIPv4=true \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::Retries=2 \
+              -o DPkg::Lock::Timeout=60
+            sudo -E apt-get install -y --no-install-recommends \
+              -o Acquire::ForceIPv4=true \
+              -o Acquire::http::Timeout=15 \
+              -o Acquire::Retries=2 \
+              -o DPkg::Lock::Timeout=60 \
+              -o Dpkg::Options::="--force-confdef" \
+              -o Dpkg::Options::="--force-confold" \
+              ffmpeg
           fi
-          python -m pip install -q requests yt-dlp
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          python -m pip install --no-cache-dir --timeout 30 requests yt-dlp
 
       - name: Write scripts/aga_moment_curator.py (v5.0)
         run: |
@@ -56,8 +72,7 @@ jobs:
           import time
           import urllib.parse
           from pathlib import Path
-          from typing import Any, Dict, List, Optional, Tuple
-          from urllib.parse import urlparse
+          from typing import Any, Dict, List, Optional
 
           import requests
 
@@ -465,13 +480,10 @@ jobs:
                   if os.path.isfile(url):
                       shutil.copy(url, target)
                       return ffprobe_media(target)["ok"]
-                  # 1. Thu Render DL server (tot cho TikTok, Reels, Douyin)
                   if self._download_via_dl_server(url, target):
                       return True
-                  # 2. Thu yt-dlp (ho tro rat tot Pinterest video, TikTok, FB Reels)
                   if self._download_via_ytdlp(url, target):
                       return True
-                  # 3. Thu tai truc tiep (neu la link MP4)
                   if self._download_direct(url, target):
                       return True
                   return False
@@ -533,7 +545,6 @@ jobs:
               Tu dong ha kich thuoc/bitrate neu vuot nguong 17.5 MB de luon tai nguoc duoc qua getFile (< 20 MB).
               """
               dur = max(1.0, end_sec - start_sec)
-              # 104% crop nhe de got bo vien/logo sat mep neu co
               profiles = [
                   (1080, 1920, 22, "6500k"),
                   (1080, 1920, 26, "4200k"),
@@ -613,7 +624,6 @@ jobs:
               file_id = str(media_obj["file_id"])
               unique_id = str(media_obj.get("file_unique_id") or "")
 
-              # Xac minh ngay getFile de bao dam 100% Part 3 se tai lai duoc khong bao gio loi
               r_gf = requests.get(
                   f"[https://api.telegram.org/bot](https://api.telegram.org/bot){tg_token}/getFile",
                   params={"file_id": file_id},
@@ -749,7 +759,6 @@ jobs:
 
                   to_extract: List[Dict[str, Any]] = []
 
-                  # 1. Cac khoanh khac ngan 2.0-4.5s (MOMENT)
                   for m in (ai_res.get("moments") or [])[:3]:
                       if bool(m.get("has_heavy_text_or_logo")):
                           continue
@@ -783,7 +792,6 @@ jobs:
                           }
                       )
 
-                  # 2. Neu toan bo video rat xuat sac (>= 8.4/10) -> trich them 1 ban FULL_ANCHOR cho KEO_FOLLOW
                   if bool(ai_res.get("is_full_anchor_worthy")) and overall_score >= 8.4 and dur >= 8.0:
                       a_st = max(0.0, min(float(ai_res.get("anchor_start_sec") or 0.0), max(0.0, dur - 8.0)))
                       a_en = min(dur, float(ai_res.get("anchor_end_sec") or min(dur, a_st + 20.0)))
@@ -1027,7 +1035,6 @@ jobs:
           assert len(h1) == 24 and h1 == h2
           print("[TEST 2/5] Platform detection & hash dedupe: PASS.")
 
-          # Test FFmpeg cat & chuan hoa 1080x1920 < 17.5 MB + co luong am thanh AAC
           tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
           tg_storage = os.environ.get("TELEGRAM_STORAGE_CHAT_ID", "").strip()
           worker = mc.WorkerClient(os.environ["AGA_WORKER_URL"], os.environ["AGA_AUTH_SECRET"])
