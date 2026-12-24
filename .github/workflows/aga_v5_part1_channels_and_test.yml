@@ -48,6 +48,15 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install FFmpeg (chi cai khi chay Test Gate)
+        if: github.event.inputs.action == 'test_gate_part1' || github.event.inputs.action == ''
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+
       - name: Install requests
         run: python -m pip install -q requests
 
@@ -161,30 +170,41 @@ jobs:
           st_check = api("POST", "/api/storage/test", payload={})
           print(f"[CHECK 2/6] Worker ket noi Telegram Storage OK: '{st_check.get('chat_title')}' ({st_check.get('chat_type')}, id={st_check.get('storage_chat_id')})")
 
-          # 3. Tao 1 video MP4 that 1 giay -> Upload len Telegram Storage -> Tai nguoc lai qua getFile
+          # 3. Tao 1 video MP4 that 1 giay (co du luong hinh + am thanh) -> Upload len Telegram Storage -> Tai nguoc lai qua getFile
           tg_msg_id = None
           tg_file_id = ""
           tg_unique_id = ""
           file_size = 0
           with tempfile.TemporaryDirectory() as td:
               mp4_path = Path(td) / "test_moment.mp4"
-              subprocess.run(
+              pr = subprocess.run(
                   [
-                      "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=#2d4a3e:s=360x640:d=1",
-                      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4_path),
+                      "ffmpeg", "-y",
+                      "-f", "lavfi", "-i", "color=c=0x2d4a3e:s=360x640:r=24:d=1",
+                      "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+                      "-t", "1",
+                      "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                      "-c:a", "aac", "-b:a", "64k",
+                      "-shortest", "-movflags", "+faststart",
+                      str(mp4_path),
                   ],
-                  check=True,
-                  stdout=subprocess.DEVNULL,
-                  stderr=subprocess.DEVNULL,
+                  capture_output=True,
+                  text=True,
                   timeout=30,
               )
+              if pr.returncode != 0:
+                  raise RuntimeError(f"FFmpeg tao video test that bai: {(pr.stderr or '')[-500:]}")
               file_size = mp4_path.stat().st_size
               assert file_size > 1000, "Khong tao duoc file MP4 test."
 
               with mp4_path.open("rb") as f:
                   r_up = requests.post(
-                      f"[https://api.telegram.org/bot](https://api.telegram.org/bot){TG_TOKEN}/sendVideo",
-                      data={"chat_id": TG_STORAGE, "caption": "[TEST GATE PHAN 1] Kiem tra kho luu tru Moment Bank - se tu dong xoa sau 2s", "supports_streaming": "true"},
+                      f"https://api.telegram.org/bot{TG_TOKEN}/sendVideo",
+                      data={
+                          "chat_id": TG_STORAGE,
+                          "caption": "[TEST GATE PHAN 1] Kiem tra kho luu tru Moment Bank - se tu dong xoa sau 2s",
+                          "supports_streaming": "true",
+                      },
                       files={"video": ("test_moment.mp4", f, "video/mp4")},
                       timeout=45,
                   )
@@ -192,17 +212,17 @@ jobs:
               assert r_up.ok and up_js.get("ok"), f"Upload Telegram Storage that bai: {up_js}"
               res_msg = up_js["result"]
               tg_msg_id = res_msg["message_id"]
-              media_obj = res_msg.get("video") or res_msg.get("document")
+              media_obj = res_msg.get("video") or res_msg.get("animation") or res_msg.get("document")
               assert media_obj and media_obj.get("file_id"), f"Khong nhan duoc file_id tu Telegram: {res_msg}"
               tg_file_id = media_obj["file_id"]
               tg_unique_id = media_obj.get("file_unique_id") or ""
 
               # Tai nguoc file tu Telegram bang file_id de xac minh 100% doc lai duoc
-              r_gf = requests.get(f"[https://api.telegram.org/bot](https://api.telegram.org/bot){TG_TOKEN}/getFile", params={"file_id": tg_file_id}, timeout=20)
+              r_gf = requests.get(f"https://api.telegram.org/bot{TG_TOKEN}/getFile", params={"file_id": tg_file_id}, timeout=20)
               gf_js = r_gf.json()
               assert r_gf.ok and gf_js.get("ok"), f"getFile that bai: {gf_js}"
               file_path = gf_js["result"]["file_path"]
-              r_dl = requests.get(f"[https://api.telegram.org/file/bot](https://api.telegram.org/file/bot){TG_TOKEN}/{file_path}", timeout=30)
+              r_dl = requests.get(f"https://api.telegram.org/file/bot{TG_TOKEN}/{file_path}", timeout=30)
               assert r_dl.ok and len(r_dl.content) > 1000, "Tai file nguoc tu Telegram Storage bi loi."
               print(f"[CHECK 3/6] Telegram Storage Upload & Download MP4 thanh cong! (file_id=...{tg_file_id[-12:]}, {len(r_dl.content)} bytes)")
 
@@ -213,7 +233,7 @@ jobs:
           mom_id = None
           try:
               r_ch = api("POST", "/api/channels", payload={
-                  "channel_url": f"[https://www.tiktok.com/@aga_test_gate](https://www.tiktok.com/@aga_test_gate)_{ts_tag}",
+                  "channel_url": f"https://www.tiktok.com/@aga_test_gate_{ts_tag}",
                   "channel_name": "Test Gate Channel",
                   "category": "DECOR",
                   "min_views": 5000,
@@ -224,7 +244,7 @@ jobs:
               r_ca = api("POST", "/api/channel-candidates", payload={
                   "channel_id": ch_id,
                   "platform": "TIKTOK",
-                  "video_url": f"[https://www.tiktok.com/@aga_test_gate](https://www.tiktok.com/@aga_test_gate)_{ts_tag}/video/1234567890",
+                  "video_url": f"https://www.tiktok.com/@aga_test_gate_{ts_tag}/video/1234567890",
                   "title": "Test Gate Candidate",
                   "views_count": 25000,
               })
@@ -235,7 +255,7 @@ jobs:
               r_mo = api("POST", "/api/moments", payload={
                   "channel_id": ch_id,
                   "source_platform": "TIKTOK",
-                  "source_url": f"[https://www.tiktok.com/@aga_test_gate](https://www.tiktok.com/@aga_test_gate)_{ts_tag}/video/1234567890",
+                  "source_url": f"https://www.tiktok.com/@aga_test_gate_{ts_tag}/video/1234567890",
                   "source_video_hash": f"test_gate_hash_{ts_tag}",
                   "clip_type": "MOMENT",
                   "moment_role": "HOOK_STOPPER",
@@ -253,9 +273,11 @@ jobs:
               mom_id = r_mo["data"][0]["id"]
               r_used = api("POST", f"/api/moments/{mom_id}/mark-used", payload={})
               assert int(r_used["data"]["use_count"]) == 1, f"mark-used khong tang use_count: {r_used}"
+              r_list = api("GET", "/api/moments", params={"moment_role": "HOOK_STOPPER", "limit": 5})
+              assert r_list.get("ok") is True and any(int(x["id"]) == int(mom_id) for x in r_list.get("data") or [])
               r_stats = api("GET", "/api/moments/stats")
               assert r_stats.get("ok") is True
-              print(f"[CHECK 5/6] D1 Moment Bank (#{mom_id}) luu tg_file_id & mark-used: PASS.")
+              print(f"[CHECK 5/6] D1 Moment Bank (#{mom_id}) luu tg_file_id, truy van & mark-used: PASS.")
           finally:
               if mom_id:
                   api("DELETE", f"/api/moments/{mom_id}")
@@ -265,7 +287,7 @@ jobs:
                   api("DELETE", f"/api/channels/{ch_id}")
               if tg_msg_id:
                   requests.post(
-                      f"[https://api.telegram.org/bot](https://api.telegram.org/bot){TG_TOKEN}/deleteMessage",
+                      f"https://api.telegram.org/bot{TG_TOKEN}/deleteMessage",
                       json={"chat_id": TG_STORAGE, "message_id": tg_msg_id},
                       timeout=15,
                   )
