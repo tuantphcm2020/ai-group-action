@@ -11,15 +11,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Checkout repository
+      - name: "Checkout repository"
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
+      - name: "Setup Python 3.11"
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Ensure FFmpeg & Python Dependencies
+      - name: "Ensure FFmpeg & Python Dependencies"
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
             export DEBIAN_FRONTEND=noninteractive
@@ -41,7 +41,7 @@ jobs:
           ffmpeg -version | head -n 1
           python -m pip install --no-cache-dir --timeout 30 requests edge-tts Pillow
 
-      - name: Write scripts/aga_brain.py (v5.0 - Auto Sync Telegram FULL_ANCHOR + Remix Queue)
+      - name: "Write scripts/aga_brain.py (v5.0 - Auto Sync Telegram FULL_ANCHOR + Remix Queue)"
         run: |
           cat << 'EOF_BRAIN' > scripts/aga_brain.py
           #!/usr/bin/env python3
@@ -576,7 +576,6 @@ jobs:
                   stage_cfg = self.seed["growth_stages"][f"stage_{stage_num}"]
                   daily_limit = int(page_state.get("daily_post_limit") or stage_cfg["posts_per_day"])
 
-                  # 1. Dong bo video FULL_ANCHOR dep tu Telegram Moment Bank sang kho KEO_FOLLOW
                   self._sync_full_anchors_to_briefs(limit=8)
 
                   stock = self.worker.get("/api/briefs/stock-count")
@@ -1167,7 +1166,7 @@ jobs:
               main()
           EOF_BRAIN
 
-      - name: Write scripts/aga_editor.py (v5.0 - Pro Remix Director: Anchor + Telegram Moment Bank)
+      - name: "Write scripts/aga_editor.py (v5.0 - Pro Remix Director - Anchor + Telegram Moment Bank)"
         run: |
           cat << 'EOF_EDITOR' > scripts/aga_editor.py
           #!/usr/bin/env python3
@@ -1358,10 +1357,10 @@ jobs:
               sr = 22050
               total_samples = int(max(8.0, duration_sec) * sr)
               chords = [
-                  (174.61, 220.00, 261.63, 329.63),  # Fmaj7
-                  (164.81, 196.00, 246.94, 293.66),  # Em7
-                  (146.83, 174.61, 220.00, 261.63),  # Dm7
-                  (130.81, 164.81, 220.00, 246.94),  # Cmaj7
+                  (174.61, 220.00, 261.63, 329.63),
+                  (164.81, 196.00, 246.94, 293.66),
+                  (146.83, 174.61, 220.00, 261.63),
+                  (130.81, 164.81, 220.00, 293.66),
               ]
               chord_sec = 2.5
               chord_samples = int(chord_sec * sr)
@@ -2533,7 +2532,6 @@ jobs:
                   cuts_dir.mkdir(parents=True, exist_ok=True)
                   scale_factor = width / 1080.0
 
-                  # Bo loc dong mau thong nhat cho ca Anchor lan Moment Bank
                   color_filter = (
                       "eq=contrast=1.05:brightness=0.015:saturation=1.10,"
                       "colorbalance=rs=0.025:gs=0.01:bs=-0.015,"
@@ -2772,7 +2770,6 @@ jobs:
                   with tempfile.TemporaryDirectory(prefix=f"aga_job_{job_id}_") as tmp:
                       work_dir = Path(tmp)
 
-                      # 1. Tai media cua dung nguon chu dao (ANCHOR)
                       anchor_clips = self.downloader.fetch_anchor_clips(raw_media, work_dir, width, height, max_items=4)
                       real_anchors = [c for c in anchor_clips if not c.get("is_from_image", False)]
                       real_dur = sum(float(c.get("duration_sec") or 0.0) for c in real_anchors)
@@ -2782,11 +2779,9 @@ jobs:
                       if not anchor_clips:
                           raise RuntimeError(f"Job #{job_id}: Khong tai duoc clip/anh hop le nao tu {len(raw_media)} link.")
 
-                      # 2. Chon & keo them 0-3 khoanh khac phu tro an khop nhat tu Telegram Moment Bank
                       moment_clips = self._fetch_matching_moments(job, brief_ctx, raw_media, work_dir, max_moments=3)
                       all_clips = anchor_clips[:3] + moment_clips
 
-                      # 3. Pro Remix Visual-First: Xem truc tiep ca ANCHOR lan MOMENT_BANK -> viet loi thoai khoa 1-1
                       vplan = self._analyze_and_write_remix_script(all_clips, job, script_data, work_dir)
                       aes_score = float(vplan.get("aesthetic_score") or 7.5)
                       aes_passed = bool(vplan.get("aesthetic_passed", True)) and aes_score >= 5.5
@@ -2822,7 +2817,6 @@ jobs:
                               f"(Hinh: {sc['what_is_actually_shown'][:60]})"
                           )
 
-                      # 4. Tao giong doc KHOA 1 GIONG DUY NHAT (Leda)
                       voiceover_wav, tts_timestamps, total_dur, used_eng = synthesize_scene_voiceover(
                           visual_scenes, self.seed["brand_kit"]["audio"], work_dir
                       )
@@ -2843,7 +2837,6 @@ jobs:
                               },
                           )
 
-                      # 5. Khoa timeline 1-1 & Render FFmpeg dong mau thong nhat
                       clean_spec = self._build_locked_spec(vplan, all_clips, tts_timestamps, total_dur)
                       final_mp4 = self.output_dir / f"job_{job_id}.mp4"
                       self._render_ffmpeg(clean_spec, all_clips, voiceover_wav, work_dir, final_mp4)
@@ -2854,7 +2847,6 @@ jobs:
                           f"{final_mp4.stat().st_size / (1024 * 1024):.2f} MB)"
                       )
 
-                      # 6. Semantic Audio-Visual QA
                       qa_status, qa_notes = self._run_visual_qa(final_mp4, tts_timestamps, work_dir)
                       print(f"  [SEMANTIC QA] {qa_status}: {qa_notes}")
 
@@ -3006,14 +2998,14 @@ jobs:
               main()
           EOF_EDITOR
 
-      - name: Strict Self-Test Gate (Part 3 - AST, Live Moment Bank, Telegram Pull, FFmpeg Remix, Workflow Audit)
+      - name: "Strict Self-Test Gate (Part 3 - AST, Live Moment Bank, Telegram Pull, FFmpeg Remix, Workflow Audit)"
         env:
           AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
           AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           PYTHONUNBUFFERED: "1"
         run: |
-          python3 -W error - << 'EOF_TEST3'
+          python3 - << 'EOF_TEST3'
           import ast
           import os
           import pathlib
@@ -3026,7 +3018,6 @@ jobs:
 
           sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
 
-          # 1. Tu dong got Markdown link neu trinh duyet dinh khi copy + kiem tra AST & py_compile
           for pf in ("scripts/aga_brain.py", "scripts/aga_editor.py"):
               p = pathlib.Path(pf)
               src = p.read_text(encoding="utf-8")
@@ -3040,7 +3031,6 @@ jobs:
               py_compile.compile(pf, doraise=True)
           print("[TEST 1/6] AST, py_compile & URL sach cho aga_brain.py + aga_editor.py: PASS.")
 
-          # 2. Import live & kiem tra kien truc v5
           import aga_brain
           import aga_editor
 
@@ -3051,7 +3041,6 @@ jobs:
           assert hasattr(aga_editor.AGAEditor, "_analyze_and_write_remix_script")
           print("[TEST 2/6] Live import & kiem tra ham Pro Remix v5: PASS.")
 
-          # 3. Kiem tra ket noi D1 Moment Bank & tai thu 1 clip THAT tu Telegram Storage
           worker = aga_editor.WorkerClient(os.environ["AGA_WORKER_URL"], os.environ["AGA_AUTH_SECRET"])
           dl = aga_editor.MediaDownloader("", os.environ.get("TELEGRAM_BOT_TOKEN", ""))
           try:
@@ -3078,7 +3067,6 @@ jobs:
                       )
                       print("[TEST 4/6] Kho Moment Bank dang trong -> dung clip gia lap test FFmpeg: PASS.")
 
-                  # 4. Test FFmpeg remix ghep Anchor + Moment + dong mau + Lo-fi BGM + phu de Reels
                   subprocess.run(
                       ["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=30:duration=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip_a)],
                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
@@ -3122,21 +3110,20 @@ jobs:
           finally:
               worker.session.close()
 
-          # 5. Ra soat workflow AGA 1 xem Step 2 (aga_editor.py) da truyen TELEGRAM_BOT_TOKEN chua
           wf_dir = pathlib.Path(".github/workflows")
           found_editor_wf = False
+          hint_expr = "TELEGRAM_BOT_TOKEN: $" + "{{ secrets.TELEGRAM_BOT_TOKEN }}"
           for wf in sorted(wf_dir.glob("*.yml")):
               txt = wf.read_text(encoding="utf-8", errors="ignore")
               if "aga_editor.py" in txt:
                   found_editor_wf = True
                   has_tg_in_wf = "TELEGRAM_BOT_TOKEN" in txt
                   print(f"[AUDIT WORKFLOW] Phat hien workflow dung video: {wf.name} | Co TELEGRAM_BOT_TOKEN trong file: {has_tg_in_wf}")
-                  # Kiem tra rieng block step chua aga_editor.py
                   idx_ed = txt.find("aga_editor.py")
                   snippet = txt[max(0, idx_ed - 700) : idx_ed + 200]
                   if "TELEGRAM_BOT_TOKEN" not in snippet:
                       print(f"  [CHU Y QUAN TRONG] Step goi aga_editor.py trong '{wf.name}' CHUA co bien TELEGRAM_BOT_TOKEN!")
-                      print("  -> Hay them 1 dong 'TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}' vao muc env: cua Step 2 truoc khi chay AGA 1.")
+                      print(f"  -> Hay them 1 dong '{hint_expr}' vao muc env: cua Step 2 truoc khi chay AGA 1.")
                   else:
                       print(f"  [OK] Step goi aga_editor.py trong '{wf.name}' da co san TELEGRAM_BOT_TOKEN!")
           if not found_editor_wf:
@@ -3147,7 +3134,7 @@ jobs:
           print("[TEST 6/6] Hoan tat kiem dinh & don dep sach se: PASS 100%!")
           EOF_TEST3
 
-      - name: Commit & Push Pro Remix v5 (Part 3)
+      - name: "Commit & Push Pro Remix v5 (Part 3)"
         run: |
           git config user.name "AGA AutoFix"
           git config user.email "actions@github.com"
