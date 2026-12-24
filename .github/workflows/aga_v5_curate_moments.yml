@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       max_candidates:
-        description: "So video ung vien toi da loc trong phien nay (mac dinh 8)"
+        description: "So video ung vien toi da loc trong phien nay (mac dinh 5)"
         required: true
-        default: "8"
+        default: "5"
         type: string
       min_moment_score:
         description: "Nguong diem tham my toi thieu (1-10, mac dinh 7.5)"
@@ -36,17 +36,17 @@ on:
 jobs:
   curate_moments:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
-      - name: Checkout repository
+      - name: "Checkout repository"
         uses: actions/checkout@v4
 
-      - name: Setup Python 3.11
+      - name: "Setup Python 3.11"
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg & Dependencies
+      - name: "Install FFmpeg & Dependencies"
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1; then
             export DEBIAN_FRONTEND=noninteractive
@@ -68,7 +68,7 @@ jobs:
           ffmpeg -version | head -n 1
           python -m pip install --no-cache-dir --timeout 30 -U requests yt-dlp
 
-      - name: Run AI 4 Moment Curator
+      - name: "Run AI 4 Moment Curator"
         env:
           AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
           AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
@@ -76,10 +76,11 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_STORAGE_CHAT_ID: ${{ secrets.TELEGRAM_STORAGE_CHAT_ID }}
           DL_SERVER_URL: ${{ secrets.DL_SERVER_URL }}
-          MAX_CANDIDATES: ${{ github.event.inputs.max_candidates || '8' }}
+          MAX_CANDIDATES: ${{ github.event.inputs.max_candidates || '5' }}
           MIN_SCORE: ${{ github.event.inputs.min_moment_score || '7.5' }}
           DIRECT_URLS: ${{ github.event.inputs.direct_video_urls || '' }}
           DIRECT_CAT: ${{ github.event.inputs.category || 'DECOR' }}
+          PYTHONUNBUFFERED: "1"
         run: |
           python scripts/aga_moment_curator.py \
             --max-candidates "$MAX_CANDIDATES" \
