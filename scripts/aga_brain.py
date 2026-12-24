@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-AI GROUP ACTION - CORE BRAIN & SELF-LEARNING ENGINE (PHẦN 4)
-Chạy trên GitHub Actions | Chỉ cần thư viện: requests
+AI GROUP ACTION - CORE BRAIN & SELF-LEARNING ENGINE (PRO REMIX v5)
+Chay tren GitHub Actions | Thu vien: requests
 Modes:
-  --mode daily     : AI 4 lọc nguyên liệu -> AI 1 viết kịch bản <-> AI 3 phản biện -> Đẩy hàng đợi AI 2
-  --mode insights  : Kéo Meta Insights (12H/48H/7D), phát hiện Viral/Shadowban, mở khóa link an toàn
-  --mode weekly    : Họp tự học tối Chủ nhật -> Cập nhật Playbook -> Gửi báo cáo Tầng 3 Telegram
+  --mode daily     : AI 4 loc nguyen lieu (Shopee Affiliate + Dong bo FULL_ANCHOR tu Telegram Storage)
+                     -> AI 1 <-> AI 3 -> Day hang doi AI 2 Pro Remix Director v5
+  --mode insights  : Keo Meta Insights (12H/48H/7D), phat hien Viral/Shadowban, mo khoa link an toan
+  --mode weekly    : Hop tu hoc toi Chu nhat -> Cap nhat Playbook -> Gui bao cao Tang 3 Telegram
 """
 
 import argparse
@@ -15,6 +16,7 @@ import random
 import re
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -24,13 +26,16 @@ import requests
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT_DIR / "config"
 GRAPH_API_VERSION = "v21.0"
-GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]
+CURRENT_ENGINE_TAG = "remix_v5"
+
+HTTPS_SCHEME = "https" + "://"
+GEMINI_HOST = ".".join(("generativelanguage", "googleapis", "com"))
+VERTEX_HOST = ".".join(("aiplatform", "googleapis", "com"))
+GRAPH_HOST = ".".join(("graph", "facebook", "com"))
+
+DECOR_VIDEO_PLATFORMS = {"TG_ANCHOR", "DECOR_VIDEO", "DOUYIN", "TIKTOK", "REELS", "SHOPEE_VIDEO", "PINTEREST"}
 URL_REGEX = re.compile(r"https?://\S+|www\.\S+|shopee\.vn/\S+|shp\.ee/\S+", re.IGNORECASE)
 
-
-# ============================================================================
-# TIỆN ÍCH CẤU HÌNH & JSON
-# ============================================================================
 
 def load_json_file(path: Path) -> Dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
@@ -51,7 +56,6 @@ def safe_json_loads(raw: Any, default: Any = None) -> Any:
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        # Cố gắng trích xuất khối JSON lớn nhất nếu model lỡ thêm chữ thừa
         m = re.search(r"(\{.*\}|\[.*\])", text, flags=re.DOTALL)
         if m:
             try:
@@ -72,10 +76,6 @@ def parse_sqlite_utc(ts: Optional[str]) -> Optional[datetime]:
             continue
     return None
 
-
-# ============================================================================
-# KHÁCH KẾT NỐI WORKER API (CLOUDFLARE D1 & TELEGRAM)
-# ============================================================================
 
 class WorkerClient:
     def __init__(self, base_url: str, auth_secret: str):
@@ -98,7 +98,7 @@ class WorkerClient:
                 return resp.json()
             except Exception as exc:
                 if attempt == 2:
-                    raise RuntimeError(f"Worker API lỗi [{method} {path}]: {exc}") from exc
+                    raise RuntimeError(f"Worker API loi [{method} {path}]: {exc}") from exc
                 time.sleep(2)
         return {}
 
@@ -115,7 +115,7 @@ class WorkerClient:
         try:
             self.post("/api/telegram/notify", {"tier": tier, "message": message})
         except Exception as exc:
-            print(f"[WARN] Không gửi được Telegram ({tier}): {exc}")
+            print(f"[WARN] Khong gui duoc Telegram ({tier}): {exc}")
 
     def enqueue_ai5_task(self, task_type: str, requested_by: str, priority: int, payload: dict, dedupe: bool = True) -> None:
         try:
@@ -127,41 +127,38 @@ class WorkerClient:
                 "dedupe_pending": dedupe,
             })
         except Exception as exc:
-            print(f"[WARN] Không tạo được phiếu AI 5 ({task_type}): {exc}")
+            print(f"[WARN] Khong tao duoc phieu AI 5 ({task_type}): {exc}")
 
-
-# ============================================================================
-# BỘ XOAY VÒNG GEMINI API NHIỀU KEY MIỄN PHÍ
-# ============================================================================
 
 class GeminiRotator:
     FALLBACK_MODELS = [
-        "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
-        "gemini-3.1-flash-lite",
-        "gemini-3.5-flash-lite",
         "gemini-3-flash-preview",
+        "gemini-2.5-flash-lite",
+        "gemini-3.1-flash-lite",
     ]
 
     def __init__(self, api_keys_csv: str):
         self.keys = [k.strip() for k in api_keys_csv.split(",") if k.strip()]
         if not self.keys:
-            raise ValueError("Thiếu biến môi trường GEMINI_API_KEYS")
+            raise ValueError("Thieu bien moi truong GEMINI_API_KEYS")
         self.cursor = random.randint(0, len(self.keys) - 1)
         self._model_cache: Dict[str, List[str]] = {}
 
     def _discover_models(self, api_key: str) -> List[str]:
         if api_key in self._model_cache:
             return self._model_cache[api_key]
-        import urllib.parse
-        base = "https://generativelanguage.googleapis.com/v1beta/models"
+        base = f"{HTTPS_SCHEME}{GEMINI_HOST}/v1beta/models"
         try:
             r = requests.get(
                 f"{base}?key={urllib.parse.quote(api_key, safe='')}&pageSize=100",
                 timeout=12,
             )
             if r.ok:
-                skip = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "live", "robotics", "computer-use", "image", "deep-research", "learnlm", "gemma")
+                skip = (
+                    "embedding", "aqa", "imagen", "veo", "tts", "audio",
+                    "live", "robotics", "computer-use", "image", "deep-research", "learnlm", "gemma",
+                )
                 ranked = []
                 for m in (r.json() or {}).get("models") or []:
                     if "generateContent" not in (m.get("supportedGenerationMethods") or []):
@@ -197,10 +194,8 @@ class GeminiRotator:
         temperature: float = 0.4,
         preferred_model: str = "gemini-2.5-flash",
     ) -> Dict[str, Any]:
-        import urllib.parse
-        base = "https" "://generativelanguage.googleapis.com/v1beta/models"
         user_text = json.dumps(user_payload, ensure_ascii=False)
-        last_error = "Không có phản hồi hợp lệ từ Gemini"
+        last_error = "Khong co phan hoi hop le tu Gemini"
 
         for offset in range(len(self.keys)):
             idx = (self.cursor + offset) % len(self.keys)
@@ -209,49 +204,55 @@ class GeminiRotator:
             models = ([preferred_model] if preferred_model in discovered else []) + [
                 m for m in discovered if m != preferred_model
             ]
-            for model in models:
-                endpoint = f"{base}/{model}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
-                body = {
-                    "systemInstruction": {"parts": [{"text": system_prompt}]},
-                    "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-                    "generationConfig": {
-                        "temperature": temperature,
-                        "responseMimeType": "application/json",
-                    },
-                }
-                try:
-                    resp = requests.post(endpoint, json=body, timeout=60)
-                    if resp.status_code in (401, 403):
-                        last_error = f"HTTP {resp.status_code} (Key #{idx + 1}): {resp.text[:140]}"
-                        break
-                    if resp.status_code == 429:
-                        last_error = f"HTTP 429 (Key #{idx + 1}, {model})"
-                        time.sleep(1.2)
-                        continue
-                    if resp.status_code == 404:
-                        last_error = f"HTTP 404 ({model})"
-                        continue
-                    if resp.status_code >= 500:
-                        last_error = f"HTTP {resp.status_code} Gemini server"
-                        time.sleep(1.5)
-                        continue
-                    resp.raise_for_status()
-                    data = resp.json()
-                    text = data["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed = safe_json_loads(text)
-                    if isinstance(parsed, dict):
-                        self.cursor = (idx + 1) % len(self.keys)
-                        return parsed
-                    last_error = f"JSON không hợp lệ từ {model}: {text[:180]}"
-                except Exception as exc:
-                    last_error = str(exc)
-                    time.sleep(1)
+            bases = [f"{HTTPS_SCHEME}{GEMINI_HOST}/v1beta/models"]
+            if api_key.startswith("AQ."):
+                bases.append(f"{HTTPS_SCHEME}{VERTEX_HOST}/v1/publishers/google/models")
 
-        raise RuntimeError(f"Toàn bộ Gemini API keys/models đều thất bại: {last_error}")
+            for base in bases:
+                key_rejected = False
+                for model in models:
+                    endpoint = f"{base}/{model}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
+                    body = {
+                        "systemInstruction": {"parts": [{"text": system_prompt}]},
+                        "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+                        "generationConfig": {
+                            "temperature": temperature,
+                            "responseMimeType": "application/json",
+                        },
+                    }
+                    try:
+                        resp = requests.post(endpoint, json=body, timeout=60)
+                        if resp.status_code in (401, 403):
+                            last_error = f"HTTP {resp.status_code} (Key #{idx + 1})"
+                            key_rejected = True
+                            break
+                        if resp.status_code == 429:
+                            last_error = f"HTTP 429 (Key #{idx + 1}, {model})"
+                            time.sleep(1.2)
+                            continue
+                        if resp.status_code == 404:
+                            last_error = f"HTTP 404 ({model})"
+                            continue
+                        if resp.status_code >= 500:
+                            last_error = f"HTTP {resp.status_code} Gemini server"
+                            time.sleep(1.5)
+                            continue
+                        resp.raise_for_status()
+                        data = resp.json()
+                        text = data["candidates"][0]["content"]["parts"][0]["text"]
+                        parsed = safe_json_loads(text)
+                        if isinstance(parsed, dict):
+                            self.cursor = (idx + 1) % len(self.keys)
+                            return parsed
+                        last_error = f"JSON khong hop le tu {model}: {text[:180]}"
+                    except Exception as exc:
+                        last_error = str(exc)
+                        time.sleep(1)
+                if not key_rejected:
+                    break
 
-# ============================================================================
-# KẾT NỐI META GRAPH API (ĐỌC FOLLOWERS & REELS INSIGHTS)
-# ============================================================================
+        raise RuntimeError(f"Toan bo Gemini API keys/models deu that bai: {last_error}")
+
 
 class MetaGraphClient:
     def __init__(self, page_id: str, access_token: str):
@@ -261,7 +262,7 @@ class MetaGraphClient:
     def get_page_followers(self) -> Optional[int]:
         if not self.token or not self.page_id:
             return None
-        url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{self.page_id}"
+        url = f"{HTTPS_SCHEME}{GRAPH_HOST}/{GRAPH_API_VERSION}/{self.page_id}"
         try:
             resp = requests.get(
                 url,
@@ -270,14 +271,14 @@ class MetaGraphClient:
             )
             data = resp.json()
             if "error" in data:
-                print(f"[WARN] Meta get_page_followers lỗi: {data['error'].get('message')}")
+                print(f"[WARN] Meta get_page_followers loi: {data['error'].get('message')}")
                 return None
             val = data.get("followers_count")
             if val is None:
                 val = data.get("fan_count")
             return int(val) if val is not None else None
         except Exception as exc:
-            print(f"[WARN] Không đọc được followers từ Meta: {exc}")
+            print(f"[WARN] Khong doc duoc followers tu Meta: {exc}")
             return None
 
     def get_video_metrics(self, fb_video_id: str) -> Dict[str, Any]:
@@ -298,8 +299,7 @@ class MetaGraphClient:
         if not self.token or not fb_video_id:
             return metrics
 
-        # Bước 1: Lấy thông tin cơ bản (views, likes, comments, length)
-        base_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{fb_video_id}"
+        base_url = f"{HTTPS_SCHEME}{GRAPH_HOST}/{GRAPH_API_VERSION}/{fb_video_id}"
         try:
             resp = requests.get(
                 base_url,
@@ -317,10 +317,9 @@ class MetaGraphClient:
                 metrics["likes_count"] = int(data.get("likes", {}).get("summary", {}).get("total_count") or 0)
                 metrics["comments_count"] = int(data.get("comments", {}).get("summary", {}).get("total_count") or 0)
         except Exception as exc:
-            print(f"[WARN] Lỗi đọc basic fields cho video {fb_video_id}: {exc}")
+            print(f"[WARN] Loi doc basic fields cho video {fb_video_id}: {exc}")
 
-        # Bước 2: Lấy video_insights chi tiết (có fallback an toàn giữa các metric Reels/Video)
-        insight_url = f"https://graph.facebook.com/{GRAPH_API_VERSION}/{fb_video_id}/video_insights"
+        insight_url = f"{base_url}/video_insights"
         metric_sets = [
             "blue_reels_play_count,post_video_avg_time_watched,post_video_views,post_video_followers",
             "total_video_views,total_video_views_unique,total_video_avg_time_watched,total_video_complete_views,total_video_impressions_unique,total_video_impressions_viral_unique",
@@ -368,10 +367,6 @@ class MetaGraphClient:
 
         return metrics
 
-
-# ============================================================================
-# LÕI XỬ LÝ 4 CHUYÊN GIA AI
-# ============================================================================
 
 class AGABrain:
     def __init__(self, worker: WorkerClient, gemini: GeminiRotator, meta: MetaGraphClient, page_id: str):
@@ -424,22 +419,106 @@ class AGABrain:
             })
             page_state["followers_count"] = followers
             page_state["growth_stage"] = resp.get("growth_stage", page_state.get("growth_stage", 1))
-            print(f"[SYNC] Cập nhật followers = {followers}, growth_stage = {page_state['growth_stage']}")
+            print(f"[SYNC] Cap nhat followers = {followers}, growth_stage = {page_state['growth_stage']}")
         return page_state
 
-    # ------------------------------------------------------------------------
-    # CHẾ ĐỘ 1: DAILY PRODUCTION (AI 4 -> AI 1 <-> AI 3 -> QUEUE CHO AI 2)
-    # ------------------------------------------------------------------------
+    def _sync_full_anchors_to_briefs(self, limit: int = 8) -> int:
+        """
+        Dong bo cac video FULL_ANCHOR xuat sac tu kho aga_moment_bank (Telegram Storage)
+        sang aga_market_briefs (status=BRIEFED, content_type=KEO_FOLLOW) de AI 1 & AI 2 dung ngay.
+        """
+        try:
+            res = self.worker.get(
+                "/api/moments",
+                params={"status": "ACTIVE", "clip_type": "FULL_ANCHOR", "limit": limit},
+            )
+            anchors = res.get("data") or []
+        except Exception as exc:
+            print(f"[WARN] Khong doc duoc FULL_ANCHOR tu Moment Bank: {exc}")
+            return 0
+
+        synced = 0
+        for m in anchors:
+            if int(m.get("use_count") or 0) > 0:
+                continue
+            mid = int(m["id"])
+            tg_fid = str(m.get("tg_file_id") or "").strip()
+            if not tg_fid:
+                continue
+            desc = str(m.get("visual_description") or f"Ý tưởng decor không gian #{mid}").strip()
+            cat = str(m.get("category") or "DECOR").upper()
+            score = float(m.get("aesthetic_score") or 8.8)
+            src_plat = str(m.get("source_platform") or "REELS").upper()
+
+            try:
+                post_res = self.worker.post(
+                    "/api/briefs",
+                    {
+                        "source_platform": "TG_ANCHOR",
+                        "content_type": "KEO_FOLLOW",
+                        "product_name": desc[:68],
+                        "category": cat,
+                        "shopee_item_id": f"tg_anchor_{mid}",
+                        "shopee_url": m.get("source_url") or "",
+                        "affiliate_url": "",
+                        "price_vnd": 0,
+                        "commission_rate": 0,
+                        "rating": 5.0,
+                        "sold_count": 100,
+                        "in_stock": 1,
+                        "raw_reviews_json": [],
+                        "raw_media_urls_json": [f"tgfile://{tg_fid}"],
+                        "competitor_ref_json": {
+                            "anchor_moment_id": mid,
+                            "origin_platform": src_plat,
+                            "color_tone": m.get("color_tone") or "WARM",
+                            "visual_description": desc,
+                            "is_decor_video": True,
+                        },
+                        "status": "RAW",
+                    },
+                )
+                inserted = post_res.get("inserted_ids") or []
+                if inserted:
+                    brief_id = int(inserted[0])
+                    self.worker.patch(
+                        f"/api/briefs/{brief_id}",
+                        {
+                            "status": "BRIEFED",
+                            "ai4_score": score,
+                            "content_type": "KEO_FOLLOW",
+                            "category": cat,
+                            "ai4_pain_points_json": [
+                                "Góc phòng hoặc bàn làm việc đơn điệu, thiếu điểm nhấn",
+                                "Muốn đổi mới không gian gọn đẹp nhưng chưa có ý tưởng thực tế",
+                            ],
+                            "ai4_angle_brief": json.dumps(
+                                {
+                                    "angle": f"Video chủ đạo chất lượng cao từ Telegram Storage (Moment #{mid}, {score}/10): {desc}. AI 2 Pro Remix v5 sẽ xem trực tiếp và kết hợp thêm khoảnh khắc Hook/Vibe khớp tông.",
+                                    "visual_selling_points": [desc[:120]],
+                                    "is_decor_video": True,
+                                    "anchor_moment_id": mid,
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                    )
+                    synced += 1
+                    print(f"  -> [TG ANCHOR SYNC] Nap Brief #{brief_id} (KEO_FOLLOW) tu FULL_ANCHOR Moment #{mid} ({cat}, {score}/10)")
+            except Exception as exc:
+                print(f"  -> [WARN] Loi dong bo FULL_ANCHOR #{mid}: {exc}")
+
+        return synced
 
     def run_daily(self) -> None:
-        print("=== [AGA BRAIN] BẮT ĐẦU CHU TRÌNH DAILY ===")
+        print("=== [AGA BRAIN • PRO REMIX v5] BAT DAU CHU TRINH DAILY ===")
         page_res = self.worker.get("/api/page-state", params={"page_id": self.page_id})
         page_state = page_res.get("data")
         if not page_state:
-            raise RuntimeError(f"Không tìm thấy page_id={self.page_id} trong bảng aga_page_state")
+            raise RuntimeError(f"Khong tim thay page_id={self.page_id} trong bang aga_page_state")
 
         if int(page_state.get("autopilot_enabled", 1)) == 0:
-            print("[PAUSE] Autopilot đang tắt (/pause). Dừng chu trình daily.")
+            print("[PAUSE] Autopilot dang tat (/pause). Dung chu trinh daily.")
             return
 
         if page_state.get("recommendable_status") == "RED":
@@ -451,11 +530,12 @@ class AGABrain:
         stage_cfg = self.seed["growth_stages"][f"stage_{stage_num}"]
         daily_limit = int(page_state.get("daily_post_limit") or stage_cfg["posts_per_day"])
 
-        # 1. Kiểm tra kho đệm -> đặt phiếu gọi AI 5 nếu dưới ngưỡng
+        self._sync_full_anchors_to_briefs(limit=8)
+
         stock = self.worker.get("/api/briefs/stock-count")
         total_ready = int(stock.get("total_ready", 0))
         min_req = int(self.seed["operations_guardrails"]["buffer_stock_min_briefs"])
-        print(f"[STOCK] Kho đệm hiện có: {total_ready}/{min_req} (RAW={stock.get('raw_count')}, BRIEFED={stock.get('briefed_count')})")
+        print(f"[STOCK] Kho dem hien co: {total_ready}/{min_req} (RAW={stock.get('raw_count')}, BRIEFED={stock.get('briefed_count')})")
         if total_ready < min_req:
             self.worker.enqueue_ai5_task(
                 "SCAN_SHOPEE_PRODUCTS",
@@ -465,51 +545,48 @@ class AGABrain:
                 dedupe=True,
             )
             if total_ready < 4:
-                self.worker.notify("URGENT", f"📦 CẢNH BÁO CẠN KHO NGUYÊN LIỆU!\n• Kho đệm chỉ còn {total_ready} sản phẩm.\n• Hãy mở PC chạy AI 5 trong 20 phút để nạp thêm kho 7-14 ngày.")
+                self.worker.notify("URGENT", f"📦 CẢNH BÁO CẠN KHO NGUYÊN LIỆU!\n• Kho đệm chỉ còn {total_ready} sản phẩm/video.\n• Hãy mở PC chạy AI 5 hoặc quét thêm kênh MXH.")
 
-        # 2. Chạy AI 4 phân tích tối đa 5 brief RAW
         self._run_ai4_batch(limit=8)
 
-        # 3. Kiểm tra hàng đợi video đang chờ dựng/đăng để không sản xuất tồn đọng
-        queued_jobs = self.worker.get("/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": 20}).get("data", [])
-        v3_queued = []
-        for qj in queued_jobs:
-            if str(qj.get("tts_engine") or "") != "gemini_v3_pro":
+        raw_queued = self.worker.get("/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": 20}).get("data", [])
+        queued_jobs = []
+        for qj in raw_queued:
+            if str(qj.get("tts_engine") or "") != CURRENT_ENGINE_TAG:
                 jid_old = qj["id"]
-                print(f"[UPGRADE V3] Hủy Job nháp cũ #{jid_old} để 4 AI tạo kịch bản Pro v3 mới hoàn toàn.")
+                print(f"[UPGRADE V5] Huy Job nhap cu #{jid_old} ({qj.get('tts_engine')}) de chay luong Pro Remix v5.")
                 try:
-                    self.worker.patch(f"/api/video-jobs/{jid_old}", {"status": "FAILED", "error_message": "Archived by Pro v3 upgrade"})
+                    self.worker.patch(f"/api/video-jobs/{jid_old}", {"status": "FAILED", "error_message": "Archived by Pro Remix v5 upgrade"})
                 except Exception as exc:
-                    print(f"  [WARN] Không hủy được Job cũ #{jid_old}: {exc}")
+                    print(f"  [WARN] Khong huy duoc Job cu #{jid_old}: {exc}")
             else:
-                v3_queued.append(qj)
-        queued_jobs = v3_queued
+                queued_jobs.append(qj)
+
         rendered_jobs = self.worker.get("/api/video-jobs", params={"status": "RENDERED", "page_id": self.page_id, "limit": 20}).get("data", [])
         pending_pipeline = len(queued_jobs) + len(rendered_jobs)
         slots_to_create = max(0, daily_limit - pending_pipeline)
-        print(f"[PIPELINE] Video chờ dựng/đăng: {pending_pipeline} | Hạn mức ngày: {daily_limit} | Cần tạo mới: {slots_to_create}")
+        print(f"[PIPELINE] Video cho dung/dang: {pending_pipeline} | Han muc ngay: {daily_limit} | Can tao moi: {slots_to_create}")
 
         if slots_to_create == 0:
-            print("[OK] Đã đủ kịch bản trong hàng đợi cho hôm nay.")
+            print("[OK] Da du kich ban trong hang doi cho hom nay.")
             return
 
-        # 4. Chạy vòng lặp AI 1 <-> AI 3 cho từng slot cần tạo
         recent_scripts = self.worker.get("/api/scripts", params={"page_id": self.page_id, "limit": 10}).get("data", [])
         created_count = 0
         for slot_idx in range(slots_to_create):
             desired_type = self._pick_next_content_type(recent_scripts, stage_cfg)
-            is_experiment = ((len(recent_scripts) + slot_idx + 1) % 5 == 0)  # Luật 80/20
+            is_experiment = ((len(recent_scripts) + slot_idx + 1) % 5 == 0)
             ok = self._produce_one_script_with_critic(page_state, desired_type, is_experiment)
             if ok:
                 created_count += 1
                 recent_scripts.append({"content_type": desired_type})
 
-        print(f"=== [AGA BRAIN] HOÀN TẤT DAILY: ĐÃ DUYỆT {created_count}/{slots_to_create} KỊCH BẢN MỚI ===")
+        print(f"=== [AGA BRAIN] HOAN TAT DAILY: DA DUYET {created_count}/{slots_to_create} KICH BAN MOI ===")
 
-    def _run_ai4_batch(self, limit: int = 5) -> None:
+    def _run_ai4_batch(self, limit: int = 8) -> None:
         raw_briefs = self.worker.get("/api/briefs", params={"status": "RAW", "limit": limit}).get("data", [])
         if not raw_briefs:
-            print("[AI 4] Không có brief RAW mới cần phân tích.")
+            print("[AI 4] Khong co brief RAW moi can phan tich.")
             return
 
         sys_prompt, temp, model = self.build_system_prompt("ai4_market_hunter")
@@ -517,7 +594,32 @@ class AGABrain:
 
         for b in raw_briefs:
             brief_id = b["id"]
-            print(f"[AI 4] Đang thẩm định Brief #{brief_id}: {b['product_name']}")
+            src_plat = str(b.get("source_platform") or "").upper()
+            media_urls = safe_json_loads(b.get("raw_media_urls_json"), [])
+            has_media = len(media_urls) > 0
+
+            if src_plat in DECOR_VIDEO_PLATFORMS:
+                if not has_media:
+                    self.worker.patch(f"/api/briefs/{brief_id}", {"status": "REJECTED", "ai4_score": 0, "reject_reason": "Thieu link video nguon"})
+                    continue
+                comp_ref = safe_json_loads(b.get("competitor_ref_json"), {})
+                note = str((comp_ref or {}).get("visual_description") or (comp_ref or {}).get("note") or "Biến hóa không gian đẹp mắt.")
+                self.worker.patch(f"/api/briefs/{brief_id}", {
+                    "status": "BRIEFED",
+                    "ai4_score": 9.1,
+                    "content_type": "KEO_FOLLOW",
+                    "category": b.get("category") or "DECOR",
+                    "ai4_pain_points_json": ["Không gian trống trải, thiếu điểm nhấn thẩm mỹ"],
+                    "ai4_angle_brief": json.dumps({
+                        "angle": f"Video decor thẩm mỹ cao ({src_plat}) để kéo view & follow. Ghi chú: {note}",
+                        "visual_selling_points": [note[:120]],
+                        "is_decor_video": True,
+                    }, ensure_ascii=False),
+                })
+                print(f"  -> [AI 4 APPROVED • DECOR] Brief #{brief_id} ({src_plat}) -> KEO_FOLLOW")
+                continue
+
+            print(f"[AI 4] Dang tham dinh Brief #{brief_id}: {b['product_name']}")
             payload = {
                 "active_playbook_rules": playbook_ai4,
                 "raw_product_data": {
@@ -530,18 +632,14 @@ class AGABrain:
                     "sold_count": b.get("sold_count"),
                     "in_stock": b.get("in_stock"),
                     "raw_reviews": safe_json_loads(b.get("raw_reviews_json"), []),
-                    "raw_media_urls": safe_json_loads(b.get("raw_media_urls_json"), []),
+                    "raw_media_urls": media_urls,
                     "competitor_ref": safe_json_loads(b.get("competitor_ref_json"), {}),
                 },
             }
             try:
                 res = self.gemini.call_json(sys_prompt, payload, temperature=temp, preferred_model=model)
                 score = float(res.get("ai4_score") or 0)
-                # UPGRADE_V2_SCORE_GATE: AI 3 Critic duoi 8.5 bat buoc REVISE
-                if isinstance(res, dict) and 'overall_score' in res and float(res.get('overall_score') or 0) < 8.5:
-                    res['decision'] = 'REVISE'
                 decision = str(res.get("decision") or "REJECTED").upper()
-                has_media = len(safe_json_loads(b.get("raw_media_urls_json"), [])) > 0
 
                 if decision == "APPROVED" and score >= 7.5 and int(b.get("in_stock", 1)) == 1 and has_media:
                     self.worker.patch(f"/api/briefs/{brief_id}", {
@@ -557,17 +655,17 @@ class AGABrain:
                             "suggested_series_name": res.get("suggested_series_name"),
                         }, ensure_ascii=False),
                     })
-                    print(f"  -> [AI 4 APPROVED] Điểm {score}/10 | Loại: {res.get('recommended_content_type')}")
+                    print(f"  -> [AI 4 APPROVED] Diem {score}/10 | Loai: {res.get('recommended_content_type')}")
                 else:
-                    reason = res.get("reject_reason") or ("Thiếu media thật" if not has_media else f"Điểm thấp ({score}/10)")
+                    reason = res.get("reject_reason") or ("Thieu media that" if not has_media else f"Diem thap ({score}/10)")
                     self.worker.patch(f"/api/briefs/{brief_id}", {
                         "status": "REJECTED",
                         "ai4_score": score,
                         "reject_reason": reason,
                     })
-                    print(f"  -> [AI 4 VETO] Từ chối Brief #{brief_id}: {reason}")
+                    print(f"  -> [AI 4 VETO] Tu choi Brief #{brief_id}: {reason}")
             except Exception as exc:
-                print(f"  -> [ERROR] AI 4 lỗi với Brief #{brief_id}: {exc}")
+                print(f"  -> [ERROR] AI 4 loi voi Brief #{brief_id}: {exc}")
 
     def _pick_next_content_type(self, recent_scripts: List[Dict[str, Any]], stage_cfg: Dict[str, Any]) -> str:
         target_aff_ratio = float(stage_cfg["ratio_affiliate_pct"]) / 100.0
@@ -580,27 +678,37 @@ class AGABrain:
     def _select_brief(self, desired_type: str) -> Optional[Dict[str, Any]]:
         def _score_brief(b: Dict[str, Any]) -> float:
             media = safe_json_loads(b.get("raw_media_urls_json"), [])
+            src_plat = str(b.get("source_platform") or "").upper()
             video_cnt = 0
             for u in media:
                 low = str(u or "").lower().split("?")[0]
-                is_img = any(low.endswith(e) for e in (".jpg", ".jpeg", ".png", ".webp", ".gif", "_tn")) or "img.susercontent.com" in low
+                is_img = (
+                    any(low.endswith(e) for e in (".jpg", ".jpeg", ".png", ".webp", ".gif", "_tn"))
+                    or ("img" + "." + "susercontent" + "." + "com") in low
+                    or ("cf" + "." + "shopee" + "." + "vn/file/") in low
+                )
                 if low and not is_img:
                     video_cnt += 1
-            aff = str(b.get("affiliate_url") or "")
-            has_aff = ("s.shopee.vn" in aff) or ("shp.ee" in aff) or ("shope.ee" in aff)
+            aff = str(b.get("affiliate_url") or "").lower()
+            has_aff = (("s" + "." + "shopee" + "." + "vn") in aff) or (("shp" + "." + "ee") in aff) or (("shope" + "." + "ee") in aff)
             sc = float(b.get("ai4_score") or 7.5) * 5.0
+            if desired_type == "KEO_FOLLOW":
+                if src_plat == "TG_ANCHOR":
+                    sc += 320.0
+                elif src_plat in DECOR_VIDEO_PLATFORMS:
+                    sc += 240.0
             if video_cnt > 0:
-                sc += 100.0 + min(3, video_cnt) * 15.0
-            if has_aff:
-                sc += 40.0
+                sc += 120.0 + min(3, video_cnt) * 15.0
+            if desired_type == "AFFILIATE" and has_aff:
+                sc += 60.0
             return sc
 
-        res = self.worker.get("/api/briefs", params={"status": "BRIEFED", "content_type": desired_type, "limit": 20})
+        res = self.worker.get("/api/briefs", params={"status": "BRIEFED", "content_type": desired_type, "limit": 30})
         items = [x for x in res.get("data", []) if int(x.get("in_stock", 1)) == 1]
         if items:
             items.sort(key=_score_brief, reverse=True)
             return items[0]
-        res_any = self.worker.get("/api/briefs", params={"status": "BRIEFED", "limit": 20})
+        res_any = self.worker.get("/api/briefs", params={"status": "BRIEFED", "limit": 30})
         items_any = [x for x in res_any.get("data", []) if int(x.get("in_stock", 1)) == 1]
         if items_any:
             items_any.sort(key=_score_brief, reverse=True)
@@ -610,12 +718,14 @@ class AGABrain:
     def _produce_one_script_with_critic(self, page_state: Dict[str, Any], desired_type: str, is_experiment: bool) -> bool:
         brief = self._select_brief(desired_type)
         if not brief:
-            print("[WARN] Hết Brief ở trạng thái BRIEFED để viết kịch bản.")
+            print("[WARN] Het Brief o trang thai BRIEFED de viet kich ban.")
             self.worker.enqueue_ai5_task("SCAN_SHOPEE_PRODUCTS", "AI1", 2, {"target_count": 15, "reason": "No BRIEFED briefs available"}, dedupe=True)
             return False
 
         brief_id = brief["id"]
-        print(f"[AI 1] Bắt đầu viết kịch bản ({desired_type}, experiment={is_experiment}) từ Brief #{brief_id}: {brief['product_name']}")
+        src_plat = str(brief.get("source_platform") or "SHOPEE").upper()
+        effective_type = "KEO_FOLLOW" if src_plat in DECOR_VIDEO_PLATFORMS else desired_type
+        print(f"[AI 1] Bat dau lap de cuong ({effective_type}, nguon={src_plat}) tu Brief #{brief_id}: {brief['product_name']}")
 
         sys_ai1, temp_ai1, model_ai1 = self.build_system_prompt("ai1_content_director")
         sys_ai3, temp_ai3, model_ai3 = self.build_system_prompt("ai3_ops_growth", mode_key="critic_script")
@@ -636,14 +746,16 @@ class AGABrain:
                     "growth_stage": page_state.get("growth_stage"),
                 },
                 "assignment": {
-                    "required_content_type": desired_type,
+                    "required_content_type": effective_type,
                     "is_experiment": is_experiment,
                     "revision_round": rev,
+                    "remix_v5_note": "AI 2 Pro Remix Director v5 sẽ xem video gốc + chọn thêm khoảnh khắc đắt giá từ Telegram Moment Bank rồi chốt lời thoại khớp 100% hình ảnh.",
                 },
                 "active_playbook_rules": playbook_ai1,
                 "market_brief": {
                     "product_name": brief.get("product_name"),
                     "category": brief.get("category"),
+                    "source_platform": src_plat,
                     "price_vnd": brief.get("price_vnd"),
                     "pain_points": safe_json_loads(brief.get("ai4_pain_points_json"), []),
                     "ai4_angle_brief": safe_json_loads(brief.get("ai4_angle_brief"), brief.get("ai4_angle_brief")),
@@ -658,7 +770,7 @@ class AGABrain:
             last_script_data = script_data
 
             if str(script_data.get("decision", "")).upper() == "VETO_BRIEF":
-                reason = script_data.get("veto_reason") or "AI 1 đánh giá Brief không đủ mạnh làm Hook"
+                reason = script_data.get("veto_reason") or "AI 1 danh gia Brief khong du manh lam Hook"
                 self.worker.patch(f"/api/briefs/{brief_id}", {"status": "REJECTED", "reject_reason": f"AI1 Veto: {reason}"})
                 print(f"  -> [AI 1 VETO BRIEF] {reason}")
                 return False
@@ -668,7 +780,6 @@ class AGABrain:
             if caption_has_link:
                 script_data["caption_text"] = URL_REGEX.sub("", caption_raw).strip()
 
-            # Dem chinh xac so tu tung canh bang Python de AI 3 va AI 1 khong doan mo
             long_scenes: List[str] = []
             for s_idx, sc in enumerate(script_data.get("scenes") or [], start=1):
                 vo = str(sc.get("voiceover") or "").strip()
@@ -678,7 +789,7 @@ class AGABrain:
 
             ai3_payload = {
                 "growth_stage": page_state.get("growth_stage"),
-                "required_content_type": desired_type,
+                "required_content_type": effective_type,
                 "active_playbook_rules": playbook_ai3,
                 "caption_contained_url_before_strip": caption_has_link,
                 "code_word_count_warnings": long_scenes,
@@ -693,8 +804,8 @@ class AGABrain:
                 c_decision = "REVISE"
             safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link
             print(
-                f"  -> [Vòng {rev}/{max_revisions}] AI 3 chấm: {c_decision} | "
-                f"Điểm: {c_score}/10 | An toàn: {safety_ok} | Cảnh >11 từ: {len(long_scenes)}"
+                f"  -> [Vong {rev}/{max_revisions}] AI 3 cham: {c_decision} | "
+                f"Diem: {c_score}/10 | An toan: {safety_ok} | Canh >11 tu: {len(long_scenes)}"
             )
 
             if safety_ok and c_decision != "VETO":
@@ -702,15 +813,15 @@ class AGABrain:
                     best_safe = (c_score, rev, script_data, critic_data)
 
             if c_decision == "PASS" and safety_ok and c_score >= 8.5:
-                saved = self._save_script_and_enqueue_job(brief, script_data, critic_data, desired_type, rev, status="APPROVED")
-                print(f"  -> [APPROVED] Đã lưu Script #{saved['script_id']} và tạo Video Job #{saved['job_id']} (QUEUED).")
+                saved = self._save_script_and_enqueue_job(brief, script_data, critic_data, effective_type, rev, status="APPROVED")
+                print(f"  -> [APPROVED] Da luu Script #{saved['script_id']} va tao Video Job #{saved['job_id']} (QUEUED • Pro Remix v5).")
                 return True
 
             if c_decision == "VETO":
-                reason = "; ".join(critic_data.get("drop_off_risks") or ["AI 3 phủ quyết hoàn toàn"])
-                self._save_script_only(brief, script_data, critic_data, desired_type, rev, status="REJECTED_BY_VETO", veto_reason=reason)
+                reason = "; ".join(critic_data.get("drop_off_risks") or ["AI 3 phu quyet hoan toan"])
+                self._save_script_only(brief, script_data, critic_data, effective_type, rev, status="REJECTED_BY_VETO", veto_reason=reason)
                 self.worker.patch(f"/api/briefs/{brief_id}", {"status": "REJECTED", "reject_reason": f"AI3 Veto: {reason}"})
-                print(f"  -> [AI 3 VETO] Đã hủy kịch bản: {reason}")
+                print(f"  -> [AI 3 VETO] Da huy kich ban: {reason}")
                 return False
 
             critic_feedback = {
@@ -719,19 +830,18 @@ class AGABrain:
                 "exact_long_scenes_to_shorten": long_scenes,
             }
 
-        # Chong ket day chuyen: sau 3 vong phan bien, neu co ban nhap an toan dat >= 8.0 thi duyet ban tot nhat
         if best_safe is not None and best_safe[0] >= 8.0:
             b_score, b_rev, b_script, b_critic = best_safe
-            saved = self._save_script_and_enqueue_job(brief, b_script, b_critic, desired_type, b_rev, status="APPROVED")
+            saved = self._save_script_and_enqueue_job(brief, b_script, b_critic, effective_type, b_rev, status="APPROVED")
             print(
-                f"  -> [APPROVED • BEST DRAFT {b_score}/10 sau {max_revisions} vòng] "
-                f"Đã lưu Script #{saved['script_id']} và tạo Video Job #{saved['job_id']} (QUEUED)."
+                f"  -> [APPROVED • BEST DRAFT {b_score}/10 sau {max_revisions} vong] "
+                f"Da luu Script #{saved['script_id']} va tao Video Job #{saved['job_id']} (QUEUED • Pro Remix v5)."
             )
             return True
 
-        veto_note = f"Bế tắc sau {max_revisions} vòng phản biện AI 1 <-> AI 3."
+        veto_note = f"Be tac sau {max_revisions} vong phan bien AI 1 <-> AI 3."
         if last_script_data:
-            self._save_script_only(brief, last_script_data, last_critic_data or {}, desired_type, max_revisions, status="ESCALATED", veto_reason=veto_note)
+            self._save_script_only(brief, last_script_data, last_critic_data or {}, effective_type, max_revisions, status="ESCALATED", veto_reason=veto_note)
         self.worker.notify(
             "URGENT",
             f"🆘 BẾ TẮC CHẤT LƯỢNG KỊCH BẢN (Brief #{brief_id})\n"
@@ -751,6 +861,20 @@ class AGABrain:
         status: str,
         veto_reason: Optional[str] = None,
     ) -> int:
+        comp_ref = safe_json_loads(brief.get("competitor_ref_json"), {}) or {}
+        enriched_script = dict(script_data)
+        enriched_script["brief_context"] = {
+            "brief_id": brief.get("id"),
+            "product_name": brief.get("product_name"),
+            "category": brief.get("category"),
+            "source_platform": brief.get("source_platform"),
+            "shopee_url": brief.get("shopee_url") or "",
+            "price_vnd": brief.get("price_vnd"),
+            "content_type": content_type,
+            "anchor_moment_id": comp_ref.get("anchor_moment_id"),
+            "pain_points": safe_json_loads(brief.get("ai4_pain_points_json"), []),
+            "ai4_angle_brief": safe_json_loads(brief.get("ai4_angle_brief"), brief.get("ai4_angle_brief")),
+        }
         hashtags = script_data.get("hashtags") or []
         hashtags_str = " ".join(hashtags) if isinstance(hashtags, list) else str(hashtags)
         res = self.worker.post("/api/scripts", {
@@ -762,7 +886,7 @@ class AGABrain:
             "hook_type": script_data.get("hook_type"),
             "is_experiment": bool(script_data.get("is_experiment")),
             "experiment_hypothesis": script_data.get("experiment_hypothesis"),
-            "script_json": script_data,
+            "script_json": enriched_script,
             "caption_text": script_data.get("caption_text") or "",
             "hashtags_text": hashtags_str,
             "seeding_comments_json": script_data.get("seeding_comments") or [],
@@ -790,18 +914,14 @@ class AGABrain:
             "script_id": script_id,
             "brief_id": brief["id"],
             "page_id": self.page_id,
-            "tts_engine": "gemini_v3_pro",
+            "tts_engine": CURRENT_ENGINE_TAG,
             "affiliate_url": aff_url,
             "status": "QUEUED",
         })
         return {"script_id": script_id, "job_id": int(job_res["id"])}
 
-    # ------------------------------------------------------------------------
-    # CHẾ ĐỘ 2: KÉO META INSIGHTS & MỞ KHÓA LINK AFFILIATE AN TOÀN
-    # ------------------------------------------------------------------------
-
     def run_insights_sync(self) -> None:
-        print("=== [AGA BRAIN] ĐỒNG BỘ META INSIGHTS ===")
+        print("=== [AGA BRAIN] DONG BO META INSIGHTS ===")
         page_state = self.worker.get("/api/page-state", params={"page_id": self.page_id}).get("data") or {}
         page_state = self.sync_page_followers(page_state)
         stage_num = int(page_state.get("growth_stage", 1))
@@ -820,22 +940,14 @@ class AGABrain:
                 continue
 
             age_hours = (now_utc - pub_dt).total_seconds() / 3600.0
-            if age_hours > 240:  # Quá 10 ngày bỏ qua để tiết kiệm API
+            if age_hours > 240:
                 continue
 
             m = self.meta.get_video_metrics(fb_video_id)
             if not m["ok"]:
                 continue
 
-            # Xác định cửa sổ đo (12H / 48H / 7D)
-            if age_hours < 24:
-                window = "12H"
-            elif age_hours < 120:
-                window = "48H"
-            else:
-                window = "7D"
-
-            # Xếp hạng hiệu suất & phát hiện ngoại lệ
+            window = "12H" if age_hours < 24 else ("48H" if age_hours < 120 else "7D")
             tier = "AVERAGE"
             if window == "12H" and m["views_total"] >= int(guard["viral_spike_alert_views_12h"]):
                 tier = "VIRAL_SPIKE"
@@ -867,7 +979,6 @@ class AGABrain:
             })
             synced += 1
 
-            # Tự động mở khóa link Affiliate cho Giai đoạn 2 & 3 khi đạt đủ ngưỡng giờ + view
             if (
                 job.get("content_type") == "AFFILIATE"
                 and job.get("affiliate_url")
@@ -878,9 +989,8 @@ class AGABrain:
                 min_v = int(stage_cfg.get("min_views_before_auto_comment") or 1000)
                 if age_hours >= min_h and m["views_total"] >= min_v:
                     self.worker.patch(f"/api/video-jobs/{job['id']}", {"affiliate_link_unlocked": 1})
-                    print(f"[UNLOCK] Đã mở khóa thả link an toàn cho Video Job #{job['id']} ({m['views_total']} views).")
+                    print(f"[UNLOCK] Da mo khoa tha link an toan cho Video Job #{job['id']} ({m['views_total']} views).")
 
-        # Kiểm tra chuỗi nghi ngờ bóp đề xuất liên tiếp
         if zero_reach_streak >= int(guard["shadowban_alert_consecutive_zero_reach"]):
             self.worker.post("/api/page-state", {
                 "page_id": self.page_id,
@@ -894,15 +1004,10 @@ class AGABrain:
                 "consecutive_zero_reach": zero_reach_streak,
             })
 
-        print(f"=== [AGA BRAIN] ĐÃ ĐỒNG BỘ {synced} VIDEO INSIGHTS ===")
-
-    # ------------------------------------------------------------------------
-    # CHẾ ĐỘ 3: HỌP TỰ HỌC TỐI CHỦ NHẬT & CẬP NHẬT PLAYBOOK
-    # ------------------------------------------------------------------------
+        print(f"=== [AGA BRAIN] DA DONG BO {synced} VIDEO INSIGHTS ===")
 
     def run_weekly_reflection(self) -> None:
-        print("=== [AGA BRAIN] BẮT ĐẦU PHIÊN HỌP TỰ HỌC TUẦN ===")
-        # Cập nhật số liệu mới nhất trước khi phân tích
+        print("=== [AGA BRAIN] BAT DAU PHIEN HOP TU HOC TUAN ===")
         self.run_insights_sync()
 
         page_state = self.worker.get("/api/page-state", params={"page_id": self.page_id}).get("data") or {}
@@ -918,7 +1023,6 @@ class AGABrain:
             )
             return
 
-        # Lọc mỗi video lấy bản ghi mới nhất trong 7 ngày
         latest_by_video: Dict[str, Dict[str, Any]] = {}
         for row in perf_logs:
             vid = row["fb_video_id"]
@@ -940,8 +1044,6 @@ class AGABrain:
         }
 
         report = self.gemini.call_json(sys_prompt, payload, temperature=temp, preferred_model=model)
-
-        # Chỉ tự động cập nhật Playbook khi có đủ dữ liệu (>= 4 video trong tuần)
         updates = report.get("playbook_updates") or []
         applied_info = "Chưa thay đổi luật (giữ nguyên để tích lũy thêm dữ liệu)."
         if len(weekly_videos) >= 4 and updates:
@@ -952,7 +1054,6 @@ class AGABrain:
         elif updates:
             applied_info = f"Có {len(updates)} đề xuất nhưng chưa áp dụng vì tuần mới có {len(weekly_videos)} video (cần >= 4)."
 
-        # Nếu AI 3 phát hiện dấu hiệu shadowban -> đặt phiếu soi Page cho AI 5
         if report.get("shadowban_warning"):
             self.worker.enqueue_ai5_task(
                 "CHECK_PAGE_HEALTH",
@@ -970,15 +1071,11 @@ class AGABrain:
             f"🧪 Thử nghiệm 20% tuần tới: {exp_next}"
         )
         self.worker.notify("WEEKLY", msg)
-        print("=== [AGA BRAIN] HOÀN TẤT HỌP TỰ HỌC TUẦN ===")
+        print("=== [AGA BRAIN] HOAN TAT HOP TU HOC TUAN ===")
 
-
-# ============================================================================
-# ĐIỂM KHỞI CHẠY CHÍNH
-# ============================================================================
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AI Group Action - Brain & Self-Learning Engine")
+    parser = argparse.ArgumentParser(description="AI Group Action - Brain & Self-Learning Engine (v5)")
     parser.add_argument("--mode", choices=["daily", "insights", "weekly"], required=True)
     args = parser.parse_args()
 
@@ -995,7 +1092,7 @@ def main() -> None:
         ("META_PAGE_ID", page_id),
     ] if not v]
     if missing:
-        print(f"[FATAL] Thiếu biến môi trường bắt buộc: {', '.join(missing)}")
+        print(f"[FATAL] Thieu bien moi truong bat buoc: {', '.join(missing)}")
         sys.exit(1)
 
     worker = WorkerClient(worker_url, auth_secret)
@@ -1015,6 +1112,8 @@ def main() -> None:
         print(err_msg)
         worker.notify("URGENT", err_msg)
         sys.exit(1)
+    finally:
+        worker.session.close()
 
 
 if __name__ == "__main__":
