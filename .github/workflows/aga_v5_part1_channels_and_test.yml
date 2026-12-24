@@ -1,0 +1,275 @@
+name: "AGA v5 (Part 1) - Quan Ly Kenh & Test Gate Nen Tang"
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Chon thao tac muon chay"
+        required: true
+        default: "test_gate_part1"
+        type: choice
+        options:
+          - test_gate_part1
+          - add_channels
+          - list_channels
+      channel_urls:
+        description: "Link kenh TikTok / Reels / Douyin / Pinterest (chi dung khi chon add_channels; moi link cach nhau bang dau phay hoac xuong dong)"
+        required: false
+        default: ""
+        type: string
+      category:
+        description: "Chuyen muc kenh (khi chon add_channels)"
+        required: false
+        default: "DECOR"
+        type: choice
+        options:
+          - DECOR
+          - PHOI_KHONG_GIAN
+          - CAY_CANH
+          - BAN_GHE
+          - GENERAL
+      min_views:
+        description: "Nguong view toi thieu de AI 5 loc video hot (mac dinh 5000)"
+        required: false
+        default: "5000"
+        type: string
+      notes:
+        description: "Ghi chu ngan cho kenh (tuy chon)"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  run_part1:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install requests
+        run: python -m pip install -q requests
+
+      - name: Execute Part 1 Action (Strict Mode)
+        env:
+          AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
+          AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_STORAGE_CHAT_ID: ${{ secrets.TELEGRAM_STORAGE_CHAT_ID }}
+          INPUT_ACTION: ${{ github.event.inputs.action }}
+          INPUT_URLS: ${{ github.event.inputs.channel_urls }}
+          INPUT_CATEGORY: ${{ github.event.inputs.category }}
+          INPUT_MIN_VIEWS: ${{ github.event.inputs.min_views }}
+          INPUT_NOTES: ${{ github.event.inputs.notes }}
+        run: |
+          python3 -W error - << 'EOF_PART1'
+          import os
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          import time
+          from pathlib import Path
+
+          import requests
+
+          WORKER_URL = os.environ.get("AGA_WORKER_URL", "").strip().rstrip("/")
+          AUTH_SECRET = os.environ.get("AGA_AUTH_SECRET", "").strip()
+          TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          TG_STORAGE = os.environ.get("TELEGRAM_STORAGE_CHAT_ID", "").strip()
+          ACTION = os.environ.get("INPUT_ACTION", "test_gate_part1").strip()
+
+          if not WORKER_URL or not AUTH_SECRET:
+              raise SystemExit("[FATAL] Thieu AGA_WORKER_URL hoac AGA_AUTH_SECRET trong GitHub Secrets.")
+
+          HEADERS = {
+              "Authorization": f"Bearer {AUTH_SECRET}",
+              "Content-Type": "application/json",
+          }
+
+          def api(method: str, path: str, params=None, payload=None):
+              r = requests.request(method, f"{WORKER_URL}{path}", headers=HEADERS, params=params, json=payload, timeout=30)
+              try:
+                  js = r.json()
+              except Exception:
+                  js = {"raw": r.text[:300]}
+              if not r.ok:
+                  raise RuntimeError(f"API {method} {path} that bai (HTTP {r.status_code}): {js}")
+              return js
+
+          if ACTION == "list_channels":
+              res = api("GET", "/api/channels", params={"limit": 100})
+              rows = res.get("data") or []
+              print(f"=== DANH SACH KENH DANG LUU TREN D1 ({len(rows)} kenh) ===")
+              for row in rows:
+                  st = "BAT" if int(row.get("is_active") or 0) == 1 else "TAT"
+                  print(
+                      f"  #{row['id']} [{row['platform']}] [{st}] [{row['category']}] "
+                      f"min_views={row['min_views']} | {row['channel_url']} | last_scan={row.get('last_scanned_at') or 'CHUA QUET'}"
+                  )
+              sys.exit(0)
+
+          if ACTION == "add_channels":
+              raw_urls = os.environ.get("INPUT_URLS", "")
+              found = re.findall(r"https?://[^\s,;'\"<>]+", raw_urls, flags=re.IGNORECASE)
+              urls = []
+              seen = set()
+              for u in found:
+                  clean = u.rstrip(").],!?;:/")
+                  if clean and clean not in seen:
+                      seen.add(clean)
+                      urls.append(clean)
+              if not urls:
+                  raise SystemExit("[LOI] Khong tim thay link kenh hop le nao trong o channel_urls.")
+
+              cat = os.environ.get("INPUT_CATEGORY", "DECOR").strip().upper()
+              try:
+                  min_v = max(0, int(os.environ.get("INPUT_MIN_VIEWS", "5000").strip()))
+              except ValueError:
+                  min_v = 5000
+              notes = os.environ.get("INPUT_NOTES", "").strip()
+
+              items = [
+                  {"channel_url": u, "category": cat, "min_views": min_v, "notes": notes}
+                  for u in urls
+              ]
+              res = api("POST", "/api/channels", payload={"items": items})
+              print(f"[OK] Da luu thanh cong {res.get('count', 0)} kenh vao Cloudflare D1:")
+              for row in res.get("data") or []:
+                  print(f"  • #{row['id']} [{row['platform']}] [{row['category']}] {row['channel_url']}")
+              sys.exit(0)
+
+          # =====================================================================
+          # TEST GATE PHAN 1: KIEM TRA TOAN DIEN WORKER v2 + D1 v5 + TELEGRAM STORAGE
+          # =====================================================================
+          print("=== BAT DAU TEST GATE PHAN 1 (CHECKLIST NGHIEM NGAT) ===")
+
+          # 1. Kiem tra Worker /health
+          r_health = requests.get(f"{WORKER_URL}/health", timeout=20)
+          r_health.raise_for_status()
+          h = r_health.json()
+          print(f"[CHECK 1/6] Worker Health: version={h.get('version')} | v5_tables_ready={h.get('v5_tables_ready')} | tg_storage_on_worker={h.get('telegram_storage_configured')}")
+          assert h.get("version") == "2.0.0", f"Worker chua duoc deploy ban 2.0.0 (hien tai: {h.get('version')})"
+          assert h.get("v5_tables_ready") is True, "3 bang D1 v5 chua duoc tao! Hay chay SQL o Buoc 1 truoc."
+          assert h.get("telegram_storage_configured") is True, "Chua cai bien TELEGRAM_STORAGE_CHAT_ID tren Cloudflare Worker."
+
+          if not TG_TOKEN or not TG_STORAGE:
+              raise SystemExit("[LOI] Thieu TELEGRAM_BOT_TOKEN hoac TELEGRAM_STORAGE_CHAT_ID trong GitHub Secrets.")
+
+          # 2. Kiem tra quyen Bot trong Group Telegram Storage tu Worker
+          st_check = api("POST", "/api/storage/test", payload={})
+          print(f"[CHECK 2/6] Worker ket noi Telegram Storage OK: '{st_check.get('chat_title')}' ({st_check.get('chat_type')}, id={st_check.get('storage_chat_id')})")
+
+          # 3. Tao 1 video MP4 that 1 giay -> Upload len Telegram Storage -> Tai nguoc lai qua getFile
+          tg_msg_id = None
+          tg_file_id = ""
+          tg_unique_id = ""
+          file_size = 0
+          with tempfile.TemporaryDirectory() as td:
+              mp4_path = Path(td) / "test_moment.mp4"
+              subprocess.run(
+                  [
+                      "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=#2d4a3e:s=360x640:d=1",
+                      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(mp4_path),
+                  ],
+                  check=True,
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  timeout=30,
+              )
+              file_size = mp4_path.stat().st_size
+              assert file_size > 1000, "Khong tao duoc file MP4 test."
+
+              with mp4_path.open("rb") as f:
+                  r_up = requests.post(
+                      f"[https://api.telegram.org/bot](https://api.telegram.org/bot){TG_TOKEN}/sendVideo",
+                      data={"chat_id": TG_STORAGE, "caption": "[TEST GATE PHAN 1] Kiem tra kho luu tru Moment Bank - se tu dong xoa sau 2s", "supports_streaming": "true"},
+                      files={"video": ("test_moment.mp4", f, "video/mp4")},
+                      timeout=45,
+                  )
+              up_js = r_up.json()
+              assert r_up.ok and up_js.get("ok"), f"Upload Telegram Storage that bai: {up_js}"
+              res_msg = up_js["result"]
+              tg_msg_id = res_msg["message_id"]
+              media_obj = res_msg.get("video") or res_msg.get("document")
+              assert media_obj and media_obj.get("file_id"), f"Khong nhan duoc file_id tu Telegram: {res_msg}"
+              tg_file_id = media_obj["file_id"]
+              tg_unique_id = media_obj.get("file_unique_id") or ""
+
+              # Tai nguoc file tu Telegram bang file_id de xac minh 100% doc lai duoc
+              r_gf = requests.get(f"[https://api.telegram.org/bot](https://api.telegram.org/bot){TG_TOKEN}/getFile", params={"file_id": tg_file_id}, timeout=20)
+              gf_js = r_gf.json()
+              assert r_gf.ok and gf_js.get("ok"), f"getFile that bai: {gf_js}"
+              file_path = gf_js["result"]["file_path"]
+              r_dl = requests.get(f"[https://api.telegram.org/file/bot](https://api.telegram.org/file/bot){TG_TOKEN}/{file_path}", timeout=30)
+              assert r_dl.ok and len(r_dl.content) > 1000, "Tai file nguoc tu Telegram Storage bi loi."
+              print(f"[CHECK 3/6] Telegram Storage Upload & Download MP4 thanh cong! (file_id=...{tg_file_id[-12:]}, {len(r_dl.content)} bytes)")
+
+          # 4. Test CRUD day du tren 3 bang D1 (Channels -> Candidates -> Moment Bank) + tu don sach
+          ts_tag = int(time.time())
+          ch_id = None
+          cand_id = None
+          mom_id = None
+          try:
+              r_ch = api("POST", "/api/channels", payload={
+                  "channel_url": f"[https://www.tiktok.com/@aga_test_gate](https://www.tiktok.com/@aga_test_gate)_{ts_tag}",
+                  "channel_name": "Test Gate Channel",
+                  "category": "DECOR",
+                  "min_views": 5000,
+              })
+              ch_id = r_ch["data"][0]["id"]
+              assert r_ch["data"][0]["platform"] == "TIKTOK"
+
+              r_ca = api("POST", "/api/channel-candidates", payload={
+                  "channel_id": ch_id,
+                  "platform": "TIKTOK",
+                  "video_url": f"[https://www.tiktok.com/@aga_test_gate](https://www.tiktok.com/@aga_test_gate)_{ts_tag}/video/1234567890",
+                  "title": "Test Gate Candidate",
+                  "views_count": 25000,
+              })
+              cand_id = r_ca["inserted_ids"][0]
+              api("PATCH", f"/api/channel-candidates/{cand_id}", payload={"status": "CURATED", "curator_score": 8.9, "moments_extracted": 1})
+              print(f"[CHECK 4/6] D1 Channels (#{ch_id}) & Candidates (#{cand_id}) CRUD: PASS.")
+
+              r_mo = api("POST", "/api/moments", payload={
+                  "channel_id": ch_id,
+                  "source_platform": "TIKTOK",
+                  "source_url": f"[https://www.tiktok.com/@aga_test_gate](https://www.tiktok.com/@aga_test_gate)_{ts_tag}/video/1234567890",
+                  "source_video_hash": f"test_gate_hash_{ts_tag}",
+                  "clip_type": "MOMENT",
+                  "moment_role": "HOOK_STOPPER",
+                  "category": "DECOR",
+                  "visual_description": "Test gate synthetic clip",
+                  "color_tone": "WARM",
+                  "aesthetic_score": 9.0,
+                  "duration_sec": 1.0,
+                  "tg_chat_id": TG_STORAGE,
+                  "tg_message_id": tg_msg_id,
+                  "tg_file_id": tg_file_id,
+                  "tg_file_unique_id": tg_unique_id,
+                  "file_size_bytes": file_size,
+              })
+              mom_id = r_mo["data"][0]["id"]
+              r_used = api("POST", f"/api/moments/{mom_id}/mark-used", payload={})
+              assert int(r_used["data"]["use_count"]) == 1, f"mark-used khong tang use_count: {r_used}"
+              r_stats = api("GET", "/api/moments/stats")
+              assert r_stats.get("ok") is True
+              print(f"[CHECK 5/6] D1 Moment Bank (#{mom_id}) luu tg_file_id & mark-used: PASS.")
+          finally:
+              if mom_id:
+                  api("DELETE", f"/api/moments/{mom_id}")
+              if cand_id:
+                  api("DELETE", f"/api/channel-candidates/{cand_id}")
+              if ch_id:
+                  api("DELETE", f"/api/channels/{ch_id}")
+              if tg_msg_id:
+                  requests.post(
+                      f"[https://api.telegram.org/bot](https://api.telegram.org/bot){TG_TOKEN}/deleteMessage",
+                      json={"chat_id": TG_STORAGE, "message_id": tg_msg_id},
+                      timeout=15,
+                  )
+
+          print("[CHECK 6/6] Da tu dong don sach toan bo du lieu test tren D1 & Telegram Storage.")
+          print("=== [TEST GATE PHAN 1: PASS 100%] SAN SANG CHUYEN SANG PHAN 2! ===")
+          EOF_PART1
