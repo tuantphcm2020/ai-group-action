@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-AI GROUP ACTION v5 - AI 4 MOMENT CURATOR & TELEGRAM STORAGE ARCHIVER
+AI GROUP ACTION v6 - AI 4 MOMENT CURATOR, PLAYBOOK SELF-LEARNING & VIRAL HOOK EXTRACTOR
 Luong xu ly:
-  1. Lay video ung vien tu aga_channel_candidates (hoac link truc tiep --direct-urls).
-  2. Tai video qua DL_SERVER (twokreup-dl-server) -> du phong yt-dlp -> tai truc tiep.
-  3. Nen proxy 360p 2fps cho Gemini Vision XEM TRUC TIEP cham diem hay/do (1-10).
-  4. Video do -> danh dau REJECTED.
-     Video hay -> cat 1-3 khoanh khac dat gia (2.0-4.5s) + ban FULL_ANCHOR (neu >= 8.4/10).
-  5. Chuan hoa 1080x1920 H.264 + am thanh AAC im lang, khoa dung luong < 17.5 MB (duoi nguong 20 MB Telegram).
-  6. Day len Group Telegram Storage -> xac minh getFile thanh cong 100% -> luu tg_file_id vao aga_moment_bank.
+  1. Tai ngu canh tu hoc v6 tu D1: Playbook AI4 + Top 3 Thang/Thua + niche_group.
+  2. Lay video ung vien tu aga_channel_candidates (hoac link truc tiep --direct-urls).
+  3. Tai video qua DL_SERVER -> du phong yt-dlp -> tai truc tiep.
+  4. Nen proxy 360p 2fps cho Gemini Vision XEM TRUC TIEP cham diem hay/do (1-10) theo dung Playbook.
+  5. Video hay -> cat 1-3 khoanh khac dat gia (2.0-4.5s) + ban FULL_ANCHOR (neu >= 8.4/10).
+     Dong thoi boc tach cong thuc Hook 3 giay dau & cau truc ke chuyen luu vao /api/v6/viral-hooks.
+  6. Chuan hoa 1080x1920 H.264 + AAC im lang (< 17.5 MB) -> Day Telegram Storage -> Xac minh getFile -> Luu D1.
 """
 
 import argparse
@@ -457,6 +457,116 @@ class VideoFetcher:
         return False
 
 
+def fetch_ai4_learning_context(worker: WorkerClient, page_id: str = "") -> Dict[str, Any]:
+    """
+    v6 (Yeu cau #2): Nap Playbook cua AI 4 + Top 3 video thang/thua + niche_group
+    de AI 4 mang 2 biet loai canh nao dang keo view manh ma uu tien cat nhieu hon.
+    """
+    ctx: Dict[str, Any] = {
+        "niche_group": "HOME_DECOR",
+        "playbook_rules": [],
+        "top_winning_hooks": [],
+        "bottom_losing_hooks": [],
+    }
+    try:
+        cfg_params = {"page_id": page_id} if page_id else None
+        cfg_res = worker.get("/api/v6/config", params=cfg_params)
+        cfg = cfg_res.get("data") or {}
+        if cfg.get("niche_group"):
+            ctx["niche_group"] = str(cfg["niche_group"]).upper()
+    except Exception as exc:
+        print(f"[WARN] Khong tai duoc /api/v6/config ({exc}) -> dung niche mac dinh HOME_DECOR.")
+
+    try:
+        pb_res = worker.get("/api/playbook", params={"target_ai": "AI4"})
+        ctx["playbook_rules"] = [
+            {
+                "rule_code": r.get("rule_code"),
+                "category": r.get("category"),
+                "rule_text": r.get("rule_text"),
+                "confidence": r.get("confidence_score"),
+            }
+            for r in (pb_res.get("data") or [])
+        ]
+    except Exception as exc:
+        print(f"[WARN] Khong tai duoc Playbook AI4: {exc}")
+
+    try:
+        tb_params: Dict[str, Any] = {"days": 30, "limit": 3}
+        if page_id:
+            tb_params["page_id"] = page_id
+        tb_res = worker.get("/api/v6/top-bottom", params=tb_params)
+        ctx["top_winning_hooks"] = [
+            {
+                "title": w.get("title_internal") or "",
+                "actual_hook": w.get("actual_hook_text") or "",
+                "views": w.get("views_total") or 0,
+                "retention_3s_pct": w.get("retention_3s_pct") or 0,
+            }
+            for w in (tb_res.get("top_winners") or [])
+        ]
+        ctx["bottom_losing_hooks"] = [
+            {
+                "title": l.get("title_internal") or "",
+                "actual_hook": l.get("actual_hook_text") or "",
+                "views": l.get("views_total") or 0,
+            }
+            for l in (tb_res.get("bottom_losers") or [])
+        ]
+    except Exception as exc:
+        print(f"[WARN] Khong tai duoc /api/v6/top-bottom: {exc}")
+
+    return ctx
+
+
+def save_viral_hook_if_worthy(
+    worker: WorkerClient,
+    ai_res: Dict[str, Any],
+    candidate: Dict[str, Any],
+    det_cat: str,
+    overall_score: float,
+    niche_group: str = "HOME_DECOR",
+) -> Optional[Dict[str, Any]]:
+    """
+    v6 Swipe File: Neu video nguon co Hook 3 giay dau xuat sac -> luu vao /api/v6/viral-hooks
+    de AI 1 hoc cong thuc gay to mo & cau truc ke chuyen.
+    """
+    vh = ai_res.get("viral_hook")
+    if not isinstance(vh, dict) or not bool(vh.get("worthy")):
+        return None
+    hook_text = str(vh.get("hook_text") or "").strip()
+    if len(hook_text) < 5:
+        return None
+
+    v_score = float(vh.get("viral_score") or overall_score or 0.0)
+    views_cnt = int(candidate.get("views_count") or 0)
+    if v_score < 7.8 and overall_score < 8.0 and views_cnt < 20000:
+        return None
+
+    v_url = str(candidate.get("video_url") or "").strip()
+    plat = str(candidate.get("platform") or detect_platform(v_url)).upper()
+    payload = {
+        "niche_group": niche_group,
+        "source_platform": plat,
+        "source_url": v_url or None,
+        "category": det_cat,
+        "hook_text": hook_text[:300],
+        "hook_visual_pattern": str(vh.get("hook_visual_pattern") or "").strip()[:300],
+        "hook_formula": str(vh.get("hook_formula") or "TO_MO_THI_GIAC").strip().upper()[:120],
+        "story_structure": str(vh.get("story_structure") or "").strip()[:300],
+        "views_count": views_cnt,
+        "viral_score": round(max(v_score, overall_score), 2),
+        "status": "ACTIVE",
+    }
+    try:
+        res = worker.post("/api/v6/viral-hooks", payload)
+        saved_rows = res.get("data") or []
+        return saved_rows[0] if saved_rows else None
+    except Exception as exc:
+        print(f"  -> [WARN] Khong luu duoc Viral Hook vao /api/v6/viral-hooks: {exc}")
+        return None
+
+
 def make_vision_proxy(src_mp4: Path, out_mp4: Path) -> Optional[Path]:
     """Nen nhe 360p 2fps toi da 45s de Gemini Vision xem truc tiep chuyen dong."""
     try:
@@ -621,25 +731,31 @@ def analyze_video_for_moments(
     duration_sec: float,
     candidate: Dict[str, Any],
     work_dir: Path,
+    learning_ctx: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    lctx = learning_ctx or {}
     sys_prompt = (
-        "Bạn là AI 4 — Giám đốc Thẩm định Hình ảnh & Săn Khoảnh Khắc Reels (Moment Bank Curator).\n"
-        "Nhiệm vụ: Xem thật kỹ toàn bộ video nguồn để CHẤM HAY/DỞ và BÓC TÁCH các khoảnh khắc đắt giá nhất (2.0–4.5 giây) để dùng ghép remix cho các video Reels chuyên nghiệp (cả Affiliate lẫn Kéo Follow).\n\n"
-        "TIÊU CHÍ LOẠI THẲNG (verdict='REJECT' hoặc overall_quality_score < 7.0):\n"
-        "- Quay mờ, rung lắc khó chịu, ánh sáng tối bẩn, bối cảnh kho xưởng bừa bộn.\n"
-        "- Chữ giá đỏ/chữ quảng cáo/logo dày đặc che giữa khung hình.\n"
-        "- Slide ảnh tĩnh nhàm chán hoặc người ngồi nói chuyện một chỗ không có cảnh đẹp.\n\n"
-        "TIÊU CHÍ CHỌN (verdict='ACCEPT' & overall_quality_score >= 7.0):\n"
-        "- Góc quay mượt, ánh sáng đẹp, chuyển động cuốn hút, có giá trị thị giác cao (không nhất thiết chỉ 1 món đồ — cảnh góc phòng đẹp, biến hóa Trước-Sau, chuyển cảnh mượt, hành động thử độ bền, góc bàn bừa bộn làm mở đầu... đều rất quý).\n"
-        "- Chọn 1 đến 3 khoảnh khắc sạch nhất (không trùng mốc giây, mỗi đoạn dài 2.0–4.5 giây) và gán ĐÚNG moment_role:\n"
+        "Bạn là AI 4 — Giám đốc Thẩm định Hình ảnh, Săn Khoảnh Khắc Reels (Moment Bank) kiêm Nhà Phân Tích Hook Viral.\n"
+        "NHIỆM VỤ 1 (Lọc & Cắt Khoảnh Khắc theo Playbook đang kích hoạt):\n"
+        "- Tham khảo danh sách 'active_playbook_rules' và 'top_winning_hooks' để ưu tiên chấm điểm cao (cộng +0.5 điểm) và cắt những loại cảnh/góc phòng/bối cảnh đang kéo view mạnh trên Fanpage.\n"
+        "- LOẠI THẲNG (verdict='REJECT' hoặc overall_quality_score < 7.0) nếu: quay mờ, rung lắc khó chịu, ánh sáng tối bẩn, kho xưởng bừa bộn, chữ giá đỏ/logo dày đặc che giữa khung hình, slide ảnh tĩnh nhàm chán.\n"
+        "- CHỌN (verdict='ACCEPT' & overall_quality_score >= 7.0): cắt 1 đến 3 khoảnh khắc sạch nhất (không trùng mốc giây, mỗi đoạn dài 2.0–4.5 giây) với moment_role chuẩn:\n"
         "  • HOOK_STOPPER: chuyển động mở đầu cực hút mắt trong 2-3 giây đầu.\n"
-        "  • PROBLEM_MESSY: cảnh bừa bộn/chật chội/lỗi sai gây đồng cảm.\n"
+        "  • PROBLEM_MESSY: cảnh bừa bộn/chật chội/lỗi sai không gian gây đồng cảm.\n"
         "  • SATISFYING_TRANSITION: cảnh biến hóa Trước-Sau, bật đèn, sắp xếp đã mắt.\n"
         "  • AESTHETIC_VIBE: góc phòng/không gian/cây xanh chill, ánh sáng đẹp.\n"
         "  • DURABILITY_TEST: cảnh thử độ bền, thao tác tay chứng minh chất lượng.\n"
-        "- Đánh giá thêm is_full_anchor_worthy=true CHỈ KHI toàn bộ video rất xuất sắc (overall_quality_score >= 8.4), có một đoạn liền mạch 10–24 giây cực đẹp và sạch để làm Video Chủ Đạo kéo Follow.\n\n"
+        "- Đặt is_full_anchor_worthy=true CHỈ KHI toàn bộ video rất xuất sắc (overall_quality_score >= 8.4), có một đoạn liền mạch 10–24 giây cực đẹp và sạch để làm Video Chủ Đạo kéo Follow.\n\n"
+        "NHIỆM VỤ 2 (Trích xuất Thư viện Hook Viral — Swipe File v6):\n"
+        "- Quan sát kỹ 3 giây đầu và mạch kể của video. Nếu video có cách mở đầu ấn tượng, gây tò mò hoặc lượt xem cao, điền đầy đủ đối tượng 'viral_hook' với worthy=true:\n"
+        "  • hook_text: Viết lại thành 1 câu Hook tiếng Việt ngắn gọn sắc bén (6–12 từ) diễn đạt đúng ý tưởng gây tò mò của 3 giây đầu (dịch tự nhiên sang tiếng Việt nếu chữ gốc là tiếng Trung/Anh).\n"
+        "  • hook_visual_pattern: Mô tả hành động thị giác cụ thể trong 3 giây đầu tạo sự chú ý.\n"
+        "  • hook_formula: 1 mã công thức ngắn IN HOA KHÔNG DẤU (VD: TRUOC_SAU_BIEN_HOA, LOI_SAI_CANH_BAO, CON_SO_DIEN_TICH, THU_DO_BEN, TO_MO_THI_GIAC, GOC_PHONG_CHILL).\n"
+        "  • story_structure: Tóm tắt nhịp kể 3–4 bước ngăn cách bằng dấu ' -> '.\n"
+        "  • viral_score: Chấm sức hút của công thức Hook này (1–10).\n"
+        "- Nếu video mở đầu bình thường không có công thức đáng học, đặt viral_hook.worthy=false.\n\n"
         "CHỈ TRẢ VỀ 1 JSON THUẦN ĐÚNG SCHEMA:\n"
-        '{"verdict":"ACCEPT|REJECT","overall_quality_score":8.5,"curator_notes":"Nhận xét ngắn gọn 1 câu","detected_category":"DECOR|PHOI_KHONG_GIAN|CAY_CANH|BAN_GHE|GENERAL","is_full_anchor_worthy":false,"anchor_start_sec":0.0,"anchor_end_sec":15.0,"anchor_description":"...","anchor_color_tone":"WARM|COOL|NEUTRAL|BRIGHT|DARK","moments":[{"start_sec":0.5,"end_sec":3.5,"moment_role":"HOOK_STOPPER","visual_description":"Mô tả chính xác 100% những gì đang diễn ra trong đoạn này","color_tone":"WARM","aesthetic_score":8.6,"has_heavy_text_or_logo":false}]}'
+        '{"verdict":"ACCEPT|REJECT","overall_quality_score":8.5,"curator_notes":"Nhận xét ngắn gọn 1 câu","detected_category":"DECOR|PHOI_KHONG_GIAN|CAY_CANH|BAN_GHE|GENERAL","is_full_anchor_worthy":false,"anchor_start_sec":0.0,"anchor_end_sec":15.0,"anchor_description":"...","anchor_color_tone":"WARM|COOL|NEUTRAL|BRIGHT|DARK","moments":[{"start_sec":0.5,"end_sec":3.5,"moment_role":"HOOK_STOPPER","visual_description":"Mô tả chính xác 100% những gì đang diễn ra trong đoạn này","color_tone":"WARM","aesthetic_score":8.6,"has_heavy_text_or_logo":false}],"viral_hook":{"worthy":true,"hook_text":"...","hook_visual_pattern":"...","hook_formula":"TRUOC_SAU_BIEN_HOA","story_structure":"...","viral_score":8.5}}'
     )
 
     meta_text = json.dumps(
@@ -649,6 +765,9 @@ def analyze_video_for_moments(
             "title": candidate.get("title") or "",
             "views_count": candidate.get("views_count") or 0,
             "video_duration_sec": round(duration_sec, 2),
+            "active_playbook_rules": lctx.get("playbook_rules") or [],
+            "top_winning_hooks": lctx.get("top_winning_hooks") or [],
+            "bottom_losing_hooks": lctx.get("bottom_losing_hooks") or [],
         },
         ensure_ascii=False,
     )
@@ -657,7 +776,7 @@ def analyze_video_for_moments(
     if proxy:
         raw_b = proxy.read_bytes()
         parts = [
-            {"text": f"THÔNG TIN VIDEO NGUỒN:\n{meta_text}\nHãy xem video đính kèm và phân tích:"},
+            {"text": f"THÔNG TIN VIDEO NGUỒN & PLAYBOOK TỰ HỌC v6:\n{meta_text}\nHãy xem video đính kèm và phân tích:"},
             {"inlineData": {"mimeType": "video/mp4", "data": base64.b64encode(raw_b).decode("ascii")}},
         ]
         try:
@@ -665,7 +784,7 @@ def analyze_video_for_moments(
         except Exception as exc:
             print(f"  [WARN] Gemini xem video inline loi ({exc}) -> chuyen sang Storyboard khung hinh.")
 
-    sb_parts = [{"text": f"THÔNG TIN VIDEO NGUỒN:\n{meta_text}"}] + build_storyboard_parts(src_mp4, duration_sec, work_dir)
+    sb_parts = [{"text": f"THÔNG TIN VIDEO NGUỒN & PLAYBOOK TỰ HỌC v6:\n{meta_text}"}] + build_storyboard_parts(src_mp4, duration_sec, work_dir)
     return gemini.call_json(sys_prompt, sb_parts, temperature=0.25)
 
 
@@ -677,14 +796,16 @@ def curate_candidate(
     tg_token: str,
     tg_storage_chat_id: str,
     min_moment_score: float = 7.5,
+    learning_ctx: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     cand_id = candidate.get("id")
     v_url = str(candidate.get("video_url") or "").strip()
     plat = str(candidate.get("platform") or detect_platform(v_url)).upper()
     ch_id = candidate.get("channel_id")
     cat_default = str(candidate.get("category") or "DECOR").upper()
+    niche_group = str((learning_ctx or {}).get("niche_group") or "HOME_DECOR").upper()
 
-    print(f"\n=== [CURATOR] Ung vien #{cand_id or 'DIRECT'} [{plat}] {v_url} ===")
+    print(f"\n=== [CURATOR v6] Ung vien #{cand_id or 'DIRECT'} [{plat}] {v_url} ===")
     with tempfile.TemporaryDirectory(prefix="aga_curate_") as td:
         work_dir = Path(td)
         src_mp4 = work_dir / "source.mp4"
@@ -694,7 +815,7 @@ def curate_candidate(
             print(f"  -> [SKIP] {note}")
             if cand_id:
                 worker.patch(f"/api/channel-candidates/{cand_id}", {"status": "DOWNLOAD_FAILED", "curator_notes": note})
-            return {"status": "DOWNLOAD_FAILED", "moments_saved": 0}
+            return {"status": "DOWNLOAD_FAILED", "moments_saved": 0, "hooks_saved": 0}
 
         meta = ffprobe_media(src_mp4)
         dur = float(meta.get("duration") or 0.0)
@@ -703,15 +824,25 @@ def curate_candidate(
             print(f"  -> [REJECT] {note}")
             if cand_id:
                 worker.patch(f"/api/channel-candidates/{cand_id}", {"status": "REJECTED", "curator_score": 0, "curator_notes": note})
-            return {"status": "REJECTED", "moments_saved": 0}
+            return {"status": "REJECTED", "moments_saved": 0, "hooks_saved": 0}
 
-        print(f"  [OK] Da tai video nguon ({meta['width']}x{meta['height']}, {dur:.1f}s). Dang goi Gemini Vision loc...")
-        ai_res = analyze_video_for_moments(gemini, src_mp4, dur, candidate, work_dir)
+        print(f"  [OK] Da tai video nguon ({meta['width']}x{meta['height']}, {dur:.1f}s). Dang goi Gemini Vision loc (v6 Playbook)...")
+        ai_res = analyze_video_for_moments(gemini, src_mp4, dur, candidate, work_dir, learning_ctx=learning_ctx)
         verdict = str(ai_res.get("verdict") or "REJECT").upper()
         overall_score = float(ai_res.get("overall_quality_score") or 0.0)
         notes = str(ai_res.get("curator_notes") or "").strip()[:300]
         det_cat = str(ai_res.get("detected_category") or cat_default).upper()
         print(f"  [VISION] Verdict={verdict} | Score={overall_score:.1f}/10 | Cat={det_cat} | {notes}")
+
+        # Trich xuat cong thuc Hook Viral luu vao Swipe File v6
+        hooks_saved = 0
+        saved_hook = save_viral_hook_if_worthy(worker, ai_res, candidate, det_cat, overall_score, niche_group=niche_group)
+        if saved_hook:
+            hooks_saved = 1
+            print(
+                f"  -> [VIRAL HOOK v6] Da luu cong thuc #{saved_hook.get('id')} "
+                f"[{saved_hook.get('hook_formula')}]: \"{str(saved_hook.get('hook_text') or '')[:80]}\""
+            )
 
         if verdict != "ACCEPT" or overall_score < 7.0:
             if cand_id:
@@ -724,7 +855,7 @@ def curate_candidate(
                         "moments_extracted": 0,
                     },
                 )
-            return {"status": "REJECTED", "moments_saved": 0}
+            return {"status": "REJECTED", "moments_saved": 0, "hooks_saved": hooks_saved}
 
         to_extract: List[Dict[str, Any]] = []
 
@@ -793,7 +924,7 @@ def curate_candidate(
                         "moments_extracted": 0,
                     },
                 )
-            return {"status": "REJECTED", "moments_saved": 0}
+            return {"status": "REJECTED", "moments_saved": 0, "hooks_saved": hooks_saved}
 
         saved_count = 0
         for idx_m, item in enumerate(to_extract, start=1):
@@ -852,12 +983,12 @@ def curate_candidate(
                     "moments_extracted": saved_count,
                 },
             )
-        return {"status": final_status, "moments_saved": saved_count}
+        return {"status": final_status, "moments_saved": saved_count, "hooks_saved": hooks_saved}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AGA v5 - AI 4 Moment Curator & Telegram Storage")
-    parser.add_argument("--max-candidates", type=int, default=8, help="So video ung vien toi da loc moi phien")
+    parser = argparse.ArgumentParser(description="AGA v6 - AI 4 Moment Curator, Playbook Self-Learning & Viral Hook Extractor")
+    parser.add_argument("--max-candidates", type=int, default=5, help="So video ung vien toi da loc moi phien")
     parser.add_argument("--min-moment-score", type=float, default=7.5, help="Diem toi thieu de luu 1 khoanh khac")
     parser.add_argument("--direct-urls", default="", help="Dan truc tiep 1 hoac nhieu link video de loc ngay")
     parser.add_argument("--category", default="DECOR", help="Chuyen muc mac dinh cho direct-urls")
@@ -869,6 +1000,7 @@ def main() -> None:
     tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     tg_storage = os.environ.get("TELEGRAM_STORAGE_CHAT_ID", "").strip()
     dl_server = os.environ.get("DL_SERVER_URL", "").strip()
+    page_id = os.environ.get("META_PAGE_ID", "").strip()
 
     missing = [
         k
@@ -888,79 +1020,93 @@ def main() -> None:
     gemini = GeminiVisionCurator(gemini_keys)
     fetcher = VideoFetcher(dl_server)
 
-    candidates: List[Dict[str, Any]] = []
-    direct_list = extract_urls(args.direct_urls)
-    if direct_list:
-        print(f"[DIRECT MODE] Dang ky {len(direct_list)} link video truc tiep vao D1...")
-        reg_items = [
-            {
-                "platform": detect_platform(u),
-                "video_url": u,
-                "title": "Direct import by Owner",
-                "views_count": 99999,
-                "category": args.category.upper(),
-                "status": "PENDING",
-            }
-            for u in direct_list
-        ]
-        worker.post("/api/channel-candidates", {"items": reg_items})
-        all_pending = worker.get("/api/channel-candidates", params={"status": "PENDING", "limit": 100}).get("data") or []
-        url_set = set(direct_list)
-        candidates = [c for c in all_pending if c.get("video_url") in url_set]
+    try:
+        learning_ctx = fetch_ai4_learning_context(worker, page_id=page_id)
+        print(
+            f"[AI 4 LEARNING v6] Niche={learning_ctx['niche_group']} | "
+            f"Playbook={len(learning_ctx['playbook_rules'])} luat | "
+            f"Top Win={len(learning_ctx['top_winning_hooks'])} | Bottom Loss={len(learning_ctx['bottom_losing_hooks'])}"
+        )
+
+        candidates: List[Dict[str, Any]] = []
+        direct_list = extract_urls(args.direct_urls)
+        if direct_list:
+            print(f"[DIRECT MODE] Dang ky {len(direct_list)} link video truc tiep vao D1...")
+            reg_items = [
+                {
+                    "platform": detect_platform(u),
+                    "video_url": u,
+                    "title": "Direct import by Owner",
+                    "views_count": 99999,
+                    "category": args.category.upper(),
+                    "status": "PENDING",
+                }
+                for u in direct_list
+            ]
+            worker.post("/api/channel-candidates", {"items": reg_items})
+            all_pending = worker.get("/api/channel-candidates", params={"status": "PENDING", "limit": 100}).get("data") or []
+            url_set = set(direct_list)
+            candidates = [c for c in all_pending if c.get("video_url") in url_set]
+            if not candidates:
+                candidates = [{"id": None, "platform": detect_platform(u), "video_url": u, "category": args.category.upper()} for u in direct_list]
+        else:
+            candidates = worker.get(
+                "/api/channel-candidates",
+                params={"status": "PENDING", "limit": max(1, min(args.max_candidates, 25))},
+            ).get("data") or []
+
         if not candidates:
-            candidates = [{"id": None, "platform": detect_platform(u), "video_url": u, "category": args.category.upper()} for u in direct_list]
-    else:
-        candidates = worker.get(
-            "/api/channel-candidates",
-            params={"status": "PENDING", "limit": max(1, min(args.max_candidates, 25))},
-        ).get("data") or []
+            print("[CURATOR] Khong co video ung vien PENDING nao can loc. Hay chay AI 5 Channel Scanner tren PC truoc.")
+            return
 
-    if not candidates:
-        print("[CURATOR] Khong co video ung vien PENDING nao can loc. Hay chay AI 5 Channel Scanner tren PC truoc.")
-        return
+        print(f"=== [AI 4 CURATOR v6] BAT DAU LOC {len(candidates)} VIDEO UNG VIEN ===")
+        curated_videos = 0
+        rejected_videos = 0
+        failed_videos = 0
+        total_moments = 0
+        total_hooks = 0
 
-    print(f"=== [AI 4 CURATOR v5] BAT DAU LOC {len(candidates)} VIDEO UNG VIEN ===")
-    curated_videos = 0
-    rejected_videos = 0
-    failed_videos = 0
-    total_moments = 0
-
-    for cand in candidates[: max(1, args.max_candidates)]:
-        try:
-            res = curate_candidate(
-                cand,
-                worker=worker,
-                gemini=gemini,
-                fetcher=fetcher,
-                tg_token=tg_token,
-                tg_storage_chat_id=tg_storage,
-                min_moment_score=args.min_moment_score,
-            )
-            st = res.get("status")
-            total_moments += int(res.get("moments_saved") or 0)
-            if st == "CURATED":
-                curated_videos += 1
-            elif st == "REJECTED":
-                rejected_videos += 1
-            else:
+        for cand in candidates[: max(1, args.max_candidates)]:
+            try:
+                res = curate_candidate(
+                    cand,
+                    worker=worker,
+                    gemini=gemini,
+                    fetcher=fetcher,
+                    tg_token=tg_token,
+                    tg_storage_chat_id=tg_storage,
+                    min_moment_score=args.min_moment_score,
+                    learning_ctx=learning_ctx,
+                )
+                st = res.get("status")
+                total_moments += int(res.get("moments_saved") or 0)
+                total_hooks += int(res.get("hooks_saved") or 0)
+                if st == "CURATED":
+                    curated_videos += 1
+                elif st == "REJECTED":
+                    rejected_videos += 1
+                else:
+                    failed_videos += 1
+            except Exception as exc:
                 failed_videos += 1
-        except Exception as exc:
-            failed_videos += 1
-            print(f"  -> [ERROR] Loi khong mong muon voi ung vien #{cand.get('id')}: {exc}")
-            if cand.get("id"):
-                try:
-                    worker.patch(f"/api/channel-candidates/{cand['id']}", {"status": "FAILED", "curator_notes": str(exc)[:250]})
-                except Exception:
-                    pass
+                print(f"  -> [ERROR] Loi khong mong muon voi ung vien #{cand.get('id')}: {exc}")
+                if cand.get("id"):
+                    try:
+                        worker.patch(f"/api/channel-candidates/{cand['id']}", {"status": "FAILED", "curator_notes": str(exc)[:250]})
+                    except Exception:
+                        pass
 
-    summary = (
-        f"🎬 AI 4 MOMENT CURATOR v5 HOÀN TẤT\n"
-        f"• Đã duyệt: {curated_videos} video hay | Loại bỏ: {rejected_videos} video dở | Lỗi tải: {failed_videos}\n"
-        f"• Đã cắt & lưu mới vào Telegram Storage: +{total_moments} khoảnh khắc sạch."
-    )
-    print("\n" + summary)
-    if curated_videos > 0 or total_moments > 0:
-        worker.notify("DAILY", summary)
+        summary = (
+            f"🎬 AI 4 MOMENT CURATOR v6 HOÀN TẤT\n"
+            f"• Đã duyệt: {curated_videos} video hay | Loại bỏ: {rejected_videos} video dở | Lỗi tải: {failed_videos}\n"
+            f"• Khoảnh khắc lưu mới (Telegram Storage): +{total_moments} clip sạch\n"
+            f"• Thư viện Hook Viral (v6 Swipe File): +{total_hooks} công thức mở đầu mới."
+        )
+        print("\n" + summary)
+        if curated_videos > 0 or total_moments > 0 or total_hooks > 0:
+            worker.notify("DAILY", summary)
+    finally:
+        worker.session.close()
 
 
 if __name__ == "__main__":
