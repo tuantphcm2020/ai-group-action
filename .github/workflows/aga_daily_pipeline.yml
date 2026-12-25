@@ -1,11 +1,7 @@
 name: "AGA 1 - Daily Production, Edit & Publish Reels"
 
 on:
-  schedule:
-    # 04:35 UTC = 11:35 giờ VN (đăng trúng khung vàng 11:45)
-    - cron: "35 4 * * *"
-    # 13:20 UTC = 20:20 giờ VN (đăng trúng khung vàng 20:30)
-    - cron: "20 13 * * *"
+  # Lich dang dong v6: Do Cloudflare Worker (Cron */30 * * * *) tu goi dung khung gio vang AI 3 chon tren D1
   workflow_dispatch:
     inputs:
       render_profile:
@@ -81,10 +77,10 @@ jobs:
           python -m pip install --no-cache-dir --timeout 30 --upgrade pip
           python -m pip install --no-cache-dir --timeout 30 requests edge-tts Pillow yt-dlp gTTS
 
-      - name: "Step 1 - AI Brain (AI 4 -> AI 1 <-> AI 3)"
+      - name: "Step 1 - AI Brain v6 (AI 4 -> AI 1 <-> AI 3)"
         run: python scripts/aga_brain.py --mode daily
 
-      - name: "Step 2 - AI 2 Auto Video Editor (Pro Remix v5)"
+      - name: "Step 2 - AI 2 Auto Video Editor (Pro Remix CapCut-Style v6)"
         run: |
           PROFILE="${{ github.event.inputs.render_profile || 'standard_1080p' }}"
           DRY_FLAG=""
