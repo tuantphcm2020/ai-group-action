@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-AI GROUP ACTION - CORE BRAIN & SELF-LEARNING ENGINE (PRO REMIX v5)
+AI GROUP ACTION - CORE BRAIN & SELF-LEARNING ENGINE (PRO REMIX v5.1)
 Chay tren GitHub Actions | Thu vien: requests
 Modes:
   --mode daily     : AI 4 loc nguyen lieu (Shopee Affiliate + Dong bo FULL_ANCHOR tu Telegram Storage)
-                     -> AI 1 <-> AI 3 -> Day hang doi AI 2 Pro Remix Director v5
+                     -> AI 1 <-> AI 3 -> Day hang doi AI 2 Pro Remix Director v5.1
   --mode insights  : Keo Meta Insights (12H/48H/7D), phat hien Viral/Shadowban, mo khoa link an toan
   --mode weekly    : Hop tu hoc toi Chu nhat -> Cap nhat Playbook -> Gui bao cao Tang 3 Telegram
 """
@@ -426,6 +426,7 @@ class AGABrain:
         """
         Dong bo cac video FULL_ANCHOR xuat sac tu kho aga_moment_bank (Telegram Storage)
         sang aga_market_briefs (status=BRIEFED, content_type=KEO_FOLLOW) de AI 1 & AI 2 dung ngay.
+        LUU Y: Luon de shopee_url="" de AGA Affiliate Auto-Bridge KHONG bao gio nham voi san pham Shopee.
         """
         try:
             res = self.worker.get(
@@ -449,6 +450,7 @@ class AGABrain:
             cat = str(m.get("category") or "DECOR").upper()
             score = float(m.get("aesthetic_score") or 8.8)
             src_plat = str(m.get("source_platform") or "REELS").upper()
+            orig_url = str(m.get("source_url") or "").strip()
 
             try:
                 post_res = self.worker.post(
@@ -459,7 +461,7 @@ class AGABrain:
                         "product_name": desc[:68],
                         "category": cat,
                         "shopee_item_id": f"tg_anchor_{mid}",
-                        "shopee_url": m.get("source_url") or "",
+                        "shopee_url": "",
                         "affiliate_url": "",
                         "price_vnd": 0,
                         "commission_rate": 0,
@@ -471,6 +473,7 @@ class AGABrain:
                         "competitor_ref_json": {
                             "anchor_moment_id": mid,
                             "origin_platform": src_plat,
+                            "source_url": orig_url,
                             "color_tone": m.get("color_tone") or "WARM",
                             "visual_description": desc,
                             "is_decor_video": True,
@@ -511,7 +514,7 @@ class AGABrain:
         return synced
 
     def run_daily(self) -> None:
-        print("=== [AGA BRAIN • PRO REMIX v5] BAT DAU CHU TRINH DAILY ===")
+        print("=== [AGA BRAIN • PRO REMIX v5.1] BAT DAU CHU TRINH DAILY ===")
         page_res = self.worker.get("/api/page-state", params={"page_id": self.page_id})
         page_state = page_res.get("data")
         if not page_state:
@@ -868,7 +871,7 @@ class AGABrain:
             "product_name": brief.get("product_name"),
             "category": brief.get("category"),
             "source_platform": brief.get("source_platform"),
-            "shopee_url": brief.get("shopee_url") or "",
+            "shopee_url": brief.get("shopee_url") or comp_ref.get("source_url") or "",
             "price_vnd": brief.get("price_vnd"),
             "content_type": content_type,
             "anchor_moment_id": comp_ref.get("anchor_moment_id"),
@@ -1075,7 +1078,7 @@ class AGABrain:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AI Group Action - Brain & Self-Learning Engine (v5)")
+    parser = argparse.ArgumentParser(description="AI Group Action - Brain & Self-Learning Engine (v5.1)")
     parser.add_argument("--mode", choices=["daily", "insights", "weekly"], required=True)
     args = parser.parse_args()
 
