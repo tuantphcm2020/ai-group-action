@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """
-AI GROUP ACTION v5.1 - AI 2 PRO REMIX DIRECTOR & VISUAL-FIRST VIDEO EDITOR
-Nang cap v5.1:
-  1. Khoa cung cho bai AFFILIATE:
-     - Toi da 1 khoanh khac MOMENT_BANK o Canh 1 (boi canh phong/Hook), cam tuyet doi do vat lac que (chau cay, ban phim, may in...).
-     - Tu Canh 2 den Canh cuoi (CTA) BAT BUOC 100% la ANCHOR (dung san pham Shopee dang ban).
-     - Cam chon canh xuong san xuat/kho hang bua bon neu da co canh trong phong that.
-  2. Auto-Retry Anchor-Only: Neu ban Remix lo bi Semantic QA cham FAILED, tu dong dung lai 1 lan bang 100% ANCHOR sach.
-  3. Sua chinh xac trang thai tra ve khi dry_run + QA FAILED (khong bao ao 1/1 VIDEO DAT CHUAN).
+AI GROUP ACTION v6.0 - AI 2 PRO REMIX DIRECTOR, CAPCUT-STYLE EFFECTS & SELF-LEARNING CORE
+Nang cap v6.0 (Phan 3):
+  1. Va lo hong tu hoc (Yeu cau #1):
+     - Doc truc tiep Playbook AI2 + Top 3 Thang/Thua + Thi nghiem A/B tuan + Gia thuyet cua AI 1.
+     - Luu nguoc tron bo The ADN thuc te (cau Hook that AI 2 doc + ma goi hieu ung) len /api/v6/video-dna.
+  2. Kho hieu ung CapCut-Style nhe CPU (100% sach ban quyen, 0 dong):
+     - 5 goi chuyen canh muot FFmpeg xfade (10 kieu chuyen canh) voi cong thuc bu khung hinh khong lech tieng.
+     - Thu vien am thanh SFX tu sinh (pop cho Hook, whoosh cho chuyen canh, chime cho canh chot CTA).
+     - Phu de dong Karaoke Highlight (to vang cum tu dang doc, khong giat toa do).
+     - 4 bo loc mau theo ngach (warm_bright, korean_minimal, fresh_green, cinematic_cozy).
+     - Ho tro khung chia doi TRUOC / SAU (Split Before-After) khi co 2 clip doi lap.
+  3. Giu nguyen 100% rao chan an toan v5.1:
+     - Hard Guard AFFILIATE (cam MOMENT_BANK tu Canh 2 den Canh cuoi CTA).
+     - Aesthetic Gate loai canh kho xuong bua bon + Auto-Retry 100% ANCHOR neu Semantic QA cham FAILED.
+     - Khoa cung 1 giong doc Leda (aga_tts_v2) + loai bo link URL trong caption.
 """
 
 import argparse
+import array
 import base64
 import json
 import math
@@ -66,6 +74,84 @@ SOCIAL_DOMAINS = (
     ".".join(("shp", "ee")),
 )
 
+# ============================================================================
+# KHO HIEU UNG CAPCUT-STYLE v6 (DA KIEM CHUNG SACH 100% TREN FFMPEG CPU)
+# ============================================================================
+
+COLOR_PRESETS: Dict[str, str] = {
+    "warm_bright": (
+        "eq=contrast=1.05:brightness=0.015:saturation=1.10,"
+        "colorbalance=rs=0.025:gs=0.010:bs=-0.015,"
+        "unsharp=5:5:0.65:5:5:0.0"
+    ),
+    "korean_minimal": (
+        "eq=contrast=1.02:brightness=0.030:saturation=0.96,"
+        "colorbalance=rs=0.012:gs=0.008:bs=0.010,"
+        "unsharp=5:5:0.50:5:5:0.0"
+    ),
+    "fresh_green": (
+        "eq=contrast=1.06:brightness=0.012:saturation=1.14,"
+        "colorbalance=rs=-0.008:gs=0.030:bs=0.005,"
+        "unsharp=5:5:0.70:5:5:0.0"
+    ),
+    "cinematic_cozy": (
+        "eq=contrast=1.09:brightness=0.005:saturation=1.08,"
+        "colorbalance=rs=0.038:gs=0.012:bs=-0.028,"
+        "unsharp=5:5:0.65:5:5:0.0"
+    ),
+}
+
+TRANSITION_PACKS: Dict[str, List[str]] = {
+    "cut_clean": [],
+    "whip_slide": ["slideleft", "smoothup", "slideright", "smoothleft"],
+    "glow_fade": ["fadewhite", "dissolve", "fade", "smoothup"],
+    "dynamic_reveal": ["wipeleft", "circleopen", "wiperight", "smoothup", "radial"],
+    "mix_pro": ["slideleft", "fadewhite", "smoothup", "wipeleft", "circleopen", "dissolve", "slideright", "smoothleft"],
+}
+
+STYLE_PACKS: Dict[str, Dict[str, Any]] = {
+    "capcut_fast_sfx_karaoke": {
+        "transition_pack": "whip_slide",
+        "color_preset": "warm_bright",
+        "has_sfx": True,
+        "has_karaoke_sub": True,
+        "bgm_mood": "lofi_warm_acoustic",
+        "desc": "Nhịp nhanh bắt mắt kiểu CapCut, trượt mượt + SFX + phụ đề Karaoke vàng nổi bật (rất hợp đồ decor/nội thất).",
+    },
+    "aesthetic_glow_clean": {
+        "transition_pack": "glow_fade",
+        "color_preset": "korean_minimal",
+        "has_sfx": True,
+        "has_karaoke_sub": True,
+        "bgm_mood": "lofi_warm_acoustic",
+        "desc": "Tông kem sáng Hàn Quốc, chuyển cảnh sáng nhẹ + SFX êm + Karaoke sạch mắt (hợp phòng ngủ/góc bàn tối giản).",
+    },
+    "fresh_nature_reveal": {
+        "transition_pack": "dynamic_reveal",
+        "color_preset": "fresh_green",
+        "has_sfx": True,
+        "has_karaoke_sub": True,
+        "bgm_mood": "lofi_warm_acoustic",
+        "desc": "Tông xanh tươi trong trẻo, chuyển cảnh mở màn biến hóa + SFX + Karaoke (hợp cây cảnh, góc cửa sổ, ban công).",
+    },
+    "cozy_story_pro": {
+        "transition_pack": "mix_pro",
+        "color_preset": "cinematic_cozy",
+        "has_sfx": True,
+        "has_karaoke_sub": True,
+        "bgm_mood": "lofi_warm_acoustic",
+        "desc": "Tông đèn vàng ấm chill, phối đa dạng 8 hiệu ứng chuyển cảnh + SFX + Karaoke (hợp cải tạo phòng trọ buổi tối).",
+    },
+    "standard_v5_clean": {
+        "transition_pack": "cut_clean",
+        "color_preset": "warm_bright",
+        "has_sfx": False,
+        "has_karaoke_sub": False,
+        "bgm_mood": "lofi_warm_acoustic",
+        "desc": "Cắt cảnh dứt khoát nguyên bản v5, không SFX, phụ đề trắng tĩnh (dùng làm nhóm đối chứng A/B).",
+    },
+}
+
 
 def load_json_file(path: Path) -> Dict[str, Any]:
     with path.open("r", encoding="utf-8") as f:
@@ -104,7 +190,7 @@ def run_cmd(cmd: List[str], check: bool = True, timeout: int = 300) -> subproces
         timeout=timeout,
     )
     if check and proc.returncode != 0:
-        err_tail = (proc.stderr or proc.stdout or "")[-1200:]
+        err_tail = (proc.stderr or proc.stdout or "")[-1400:]
         raise RuntimeError(f"Lenh that bai ({cmd[0]}): {err_tail}")
     return proc
 
@@ -238,6 +324,101 @@ def generate_warm_lofi_bgm(out_wav: Path, duration_sec: float = 32.0) -> Path:
     return out_wav
 
 
+def generate_sfx_track(
+    out_wav: Path,
+    total_dur: float,
+    transition_times: List[float],
+    hook_time: float = 0.06,
+    cta_time: Optional[float] = None,
+) -> Path:
+    """
+    Thu vien SFX tu sinh 0 dong (sach ban quyen 100%, khong nang CPU):
+      - Pop nhe khi Hook Banner bat len (t = hook_time)
+      - Whoosh luot gio diu tai tung moc chuyen canh (transition_times)
+      - Chime am nhe o canh chot CTA (cta_time)
+    Ghep truc tiep vao 1 track WAV duy nhat de FFmpeg tron gon bang 1 input.
+    """
+    sr = 22050
+    total_n = max(1, int(round((total_dur + 0.5) * sr)))
+    buf = [0.0] * total_n
+    two_pi = 2.0 * math.pi
+
+    def _add_pop(t_sec: float, gain: float = 0.28) -> None:
+        start_i = int(round(max(0.0, t_sec) * sr))
+        dur_n = int(round(0.11 * sr))
+        phase = 0.0
+        for k in range(dur_n):
+            idx = start_i + k
+            if idx >= total_n:
+                break
+            u = k / max(1, dur_n)
+            freq = 320.0 + 520.0 * (u ** 0.7)
+            phase += two_pi * freq / sr
+            env = math.sin(math.pi * u) * math.exp(-5.0 * u)
+            buf[idx] += math.sin(phase) * env * gain
+
+    def _add_whoosh(t_sec: float, gain: float = 0.22) -> None:
+        start_i = int(round(max(0.0, t_sec - 0.06) * sr))
+        dur_n = int(round(0.28 * sr))
+        rng = random.Random(int(t_sec * 1000) + 42)
+        lp = 0.0
+        lp2 = 0.0
+        for k in range(dur_n):
+            idx = start_i + k
+            if idx >= total_n:
+                break
+            u = k / max(1, dur_n)
+            white = rng.uniform(-1.0, 1.0)
+            # Loc thong thap dong (alpha tang roi giam tao cam giac luot gio em)
+            alpha = 0.04 + 0.22 * math.sin(math.pi * u)
+            lp = lp + alpha * (white - lp)
+            lp2 = lp2 + 0.35 * (lp - lp2)
+            env = (math.sin(math.pi * u) ** 1.35)
+            buf[idx] += (lp - 0.45 * lp2) * env * gain
+
+    def _add_chime(t_sec: float, gain: float = 0.16) -> None:
+        start_i = int(round(max(0.0, t_sec) * sr))
+        dur_n = int(round(0.45 * sr))
+        for k in range(dur_n):
+            idx = start_i + k
+            if idx >= total_n:
+                break
+            u = k / max(1, dur_n)
+            t_loc = k / sr
+            attack = min(1.0, u / 0.05)
+            decay = math.exp(-5.5 * u)
+            sig = 0.6 * math.sin(two_pi * 587.33 * t_loc) + 0.4 * math.sin(two_pi * 880.0 * t_loc)
+            buf[idx] += sig * attack * decay * gain
+
+    _add_pop(hook_time)
+    for tt in transition_times:
+        _add_whoosh(tt)
+    if cta_time is not None and cta_time > 1.0:
+        _add_chime(cta_time)
+
+    pcm = array.array("h", (int(max(-0.95, min(0.95, s)) * 32767) for s in buf))
+    raw_wav = out_wav.with_suffix(".sfx_raw.wav")
+    with wave.open(str(raw_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+
+    run_cmd(
+        [
+            "ffmpeg", "-y", "-i", str(raw_wav),
+            "-af", "highpass=f=180,lowpass=f=4200,aresample=44100",
+            "-ac", "2", "-c:a", "pcm_s16le", str(out_wav),
+        ],
+        timeout=45,
+    )
+    try:
+        raw_wav.unlink()
+    except Exception:
+        pass
+    return out_wav
+
+
 class WorkerClient:
     def __init__(self, base_url: str, auth_secret: str):
         self.base_url = base_url.rstrip("/")
@@ -275,6 +456,9 @@ class WorkerClient:
 
     def patch(self, path: str, payload: dict) -> Dict[str, Any]:
         return self.request("PATCH", path, payload=payload)
+
+    def delete(self, path: str) -> Dict[str, Any]:
+        return self.request("DELETE", path)
 
     def notify(self, tier: str, message: str) -> None:
         try:
@@ -684,6 +868,78 @@ class MediaDownloader:
         return clips
 
 
+def fetch_ai2_learning_context(worker: WorkerClient, page_id: str) -> Dict[str, Any]:
+    """
+    v6 (Yeu cau #1): Ket noi Playbook + Top 3 Thang/Thua + Thi nghiem A/B tuan vao thang AI 2.
+    """
+    ctx: Dict[str, Any] = {
+        "niche_group": "HOME_DECOR",
+        "playbook_rules": [],
+        "top_winners": [],
+        "bottom_losers": [],
+        "active_experiment": None,
+    }
+    try:
+        cfg = (worker.get("/api/v6/config", params={"page_id": page_id}).get("data")) or {}
+        if cfg.get("niche_group"):
+            ctx["niche_group"] = str(cfg["niche_group"]).upper()
+    except Exception as exc:
+        print(f"[WARN] AI 2 khong doc duoc /api/v6/config ({exc}) -> dung mac dinh HOME_DECOR.")
+
+    try:
+        pb = worker.get("/api/playbook", params={"target_ai": "AI2"}).get("data") or []
+        ctx["playbook_rules"] = [
+            {
+                "rule_code": r.get("rule_code"),
+                "category": r.get("category"),
+                "rule_text": r.get("rule_text"),
+                "confidence": r.get("confidence_score"),
+            }
+            for r in pb
+        ]
+    except Exception as exc:
+        print(f"[WARN] AI 2 khong doc duoc Playbook: {exc}")
+
+    try:
+        tb = worker.get("/api/v6/top-bottom", params={"page_id": page_id, "days": 30, "limit": 3})
+        ctx["top_winners"] = [
+            {
+                "title": w.get("title_internal") or "",
+                "actual_hook": w.get("actual_hook_text") or "",
+                "render_style_code": w.get("render_style_code") or "standard_v5",
+                "transition_pack": w.get("transition_pack") or "cut_clean",
+                "color_preset": w.get("color_preset") or "warm_bright",
+                "has_sfx": bool(w.get("has_sfx")),
+                "has_karaoke_sub": bool(w.get("has_karaoke_sub")),
+                "views_total": w.get("views_total") or 0,
+                "retention_3s_pct": w.get("retention_3s_pct") or 0,
+                "completion_rate_pct": w.get("completion_rate_pct") or 0,
+            }
+            for w in (tb.get("top_winners") or [])
+        ]
+        ctx["bottom_losers"] = [
+            {
+                "title": l.get("title_internal") or "",
+                "actual_hook": l.get("actual_hook_text") or "",
+                "render_style_code": l.get("render_style_code") or "standard_v5",
+                "views_total": l.get("views_total") or 0,
+                "retention_3s_pct": l.get("retention_3s_pct") or 0,
+            }
+            for l in (tb.get("bottom_losers") or [])
+        ]
+    except Exception as exc:
+        print(f"[WARN] AI 2 khong doc duoc /api/v6/top-bottom: {exc}")
+
+    try:
+        exps = worker.get("/api/v6/experiments", params={"page_id": page_id, "status": "ACTIVE", "limit": 1}).get("data") or []
+        if exps:
+            ctx["active_experiment"] = exps[0]
+    except Exception as exc:
+        print(f"[WARN] AI 2 khong doc duoc /api/v6/experiments: {exc}")
+
+    return ctx
+
+
 def synthesize_scene_voiceover(
     scenes: List[Dict[str, Any]],
     brand_audio: Dict[str, Any],
@@ -749,6 +1005,7 @@ def synthesize_scene_voiceover(
             {
                 "scene_index": int(sc.get("scene_index") or i),
                 "clip_id": sc.get("clip_id"),
+                "split_clip_id": sc.get("split_clip_id"),
                 "visual_start_sec": float(sc.get("visual_start_sec") or 0.0),
                 "visual_end_sec": float(sc.get("visual_end_sec") or 0.0),
                 "motion_effect": str(sc.get("motion_effect") or "zoom_in_slow"),
@@ -815,6 +1072,38 @@ def create_bottom_gradient_png(out_png: Path, width: int, height: int, max_alpha
         ratio = y / max(1, grad_h - 1)
         alpha = int(round(max_alpha * (ratio ** 1.45)))
         draw.line([(0, y), (width, y)], fill=(12, 12, 14, max(0, min(255, alpha))))
+    img.save(out_png)
+    return out_png
+
+
+def create_split_before_after_overlay_png(out_png: Path, width: int, height: int, font_path: str) -> Path:
+    """Tao vach ke chia doi giua man hinh + nhan TRUOC / SAU chuan tieng Viet."""
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    mid_y = height // 2
+    bar_h = max(4, int(height * 0.0035))
+    draw.rectangle([0, mid_y - bar_h // 2, width, mid_y + bar_h // 2], fill=(255, 255, 255, 235))
+
+    font_sz = max(28, int(width * 0.036))
+    try:
+        font = ImageFont.truetype(font_path, font_sz) if font_path else ImageFont.load_default()
+    except Exception:
+        font = ImageFont.load_default()
+
+    pad_x = int(font_sz * 0.65)
+    pad_y = int(font_sz * 0.30)
+    left_x = int(width * 0.06)
+
+    for label, box_y, bg_rgba in (
+        ("TRƯỚC", int(height * 0.24), (24, 24, 28, 215)),
+        ("SAU", mid_y + int(height * 0.025), (217, 119, 6, 235)),
+    ):
+        bb = draw.textbbox((0, 0), label, font=font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        bw, bh = tw + pad_x * 2, th + pad_y * 2
+        draw.rounded_rectangle([left_x, box_y, left_x + bw, box_y + bh], radius=int(font_sz * 0.4), fill=bg_rgba)
+        draw.text((left_x + pad_x, box_y + pad_y - bb[1]), label, font=font, fill=(255, 255, 255, 255))
+
     img.save(out_png)
     return out_png
 
@@ -903,6 +1192,100 @@ def create_text_card_png(
     return out_png
 
 
+def create_karaoke_sub_png(
+    out_png: Path,
+    canvas_w: int,
+    canvas_h: int,
+    text: str,
+    highlight_range: Tuple[int, int],
+    y_pct: float,
+    font_path: str,
+    font_size: int,
+    safe_zone: Dict[str, float],
+    max_words_line: int = 5,
+    highlight_hex: str = "#FFE047",
+) -> Path:
+    """
+    Phu de dong CapCut Karaoke Highlight:
+    Giu nguyen toa do dong chu (khong nhay giat), to vang noi bat dung cum tu [hi_start, hi_end) dang doc.
+    """
+    img = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    left_px = int(canvas_w * (float(safe_zone.get("left_margin_pct", 6)) / 100.0))
+    right_margin_px = int(canvas_w * (float(safe_zone.get("right_margin_pct", 16)) / 100.0))
+    top_min_px = int(canvas_h * (float(safe_zone.get("top_margin_pct", 13)) / 100.0))
+    bottom_max_px = int(canvas_h * (1.0 - float(safe_zone.get("bottom_margin_pct", 24)) / 100.0))
+    safe_w = max(240, canvas_w - left_px - right_margin_px)
+
+    try:
+        font = ImageFont.truetype(font_path, font_size) if font_path else ImageFont.load_default()
+    except Exception:
+        font = ImageFont.load_default()
+
+    pad_x = int(font_size * 0.55)
+    pad_y = int(font_size * 0.35)
+    lines = wrap_text_lines(text, font, max_width=safe_w - pad_x * 2, max_words_line=max_words_line)
+    if not lines:
+        img.save(out_png)
+        return out_png
+
+    stroke_w = max(3, int(round(font_size * 0.10)))
+    line_gap = int(font_size * 0.28)
+    sp_bb = draw.textbbox((0, 0), " ", font=font)
+    space_w = max(int(font_size * 0.26), sp_bb[2] - sp_bb[0])
+
+    line_layouts = []
+    max_line_w = 0
+    total_text_h = 0
+    g_idx = 0
+
+    for ln in lines:
+        words = ln.split()
+        w_items = []
+        cur_w = 0
+        line_h = 0
+        min_top = 0
+        for wi, w in enumerate(words):
+            bb = draw.textbbox((0, 0), w, font=font, stroke_width=stroke_w)
+            ww = bb[2] - bb[0]
+            wh = bb[3] - bb[1]
+            w_items.append((g_idx, w, cur_w, ww))
+            cur_w += ww + (space_w if wi < len(words) - 1 else 0)
+            line_h = max(line_h, wh)
+            if wi == 0 or bb[1] < min_top:
+                min_top = bb[1]
+            g_idx += 1
+        line_layouts.append((w_items, cur_w, line_h, min_top))
+        max_line_w = max(max_line_w, cur_w)
+        total_text_h += line_h
+    total_text_h += line_gap * (len(lines) - 1)
+
+    box_w = min(safe_w, max_line_w + pad_x * 2)
+    box_h = total_text_h + pad_y * 2
+    box_x = left_px + (safe_w - box_w) // 2
+    target_y = int(canvas_h * (float(y_pct) / 100.0))
+    box_y = max(top_min_px, min(target_y, bottom_max_px - box_h))
+
+    hi_start, hi_end = highlight_range
+    hi_rgba = hex_to_rgba(highlight_hex, 255)
+    white_rgba = (255, 255, 255, 255)
+    cur_y = box_y + pad_y
+
+    for w_items, lw, lh, top_offset in line_layouts:
+        line_x = box_x + (box_w - lw) // 2
+        ty = cur_y - top_offset
+        for idx_word, w_txt, rel_x, _ in w_items:
+            wx = line_x + rel_x
+            fill_c = hi_rgba if (hi_start <= idx_word < hi_end) else white_rgba
+            draw.text((wx + 3, ty + 4), w_txt, font=font, fill=(0, 0, 0, 165), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 165))
+            draw.text((wx, ty), w_txt, font=font, fill=fill_c, stroke_width=stroke_w, stroke_fill=(18, 18, 22, 255))
+        cur_y += lh + line_gap
+
+    img.save(out_png)
+    return out_png
+
+
 class AGAEditor:
     def __init__(
         self,
@@ -923,6 +1306,7 @@ class AGAEditor:
         self.seed = load_json_file(CONFIG_DIR / "aga_playbook_seed.json")
         self.prompts = load_json_file(CONFIG_DIR / "aga_prompts_4ai.json")
         self.font_path = resolve_bold_font()
+        self.learning_ctx: Dict[str, Any] = {}
 
     def _resolution(self) -> Tuple[int, int, int]:
         bk = self.seed["brand_kit"]["render_resolution"]
@@ -985,10 +1369,6 @@ class AGAEditor:
         work_dir: Path,
         max_moments: int = 3,
     ) -> List[Dict[str, Any]]:
-        """
-        AI 2 tra kho aga_moment_bank tren D1 -> chon khoanh khac THUC SU AN KHOP.
-        Voi AFFILIATE: gioi han toi da 1 khoanh khac boi canh/Hook, cam nhap do vat khac loai.
-        """
         if not self.downloader.tg_bot_token:
             print("  [MOMENT BANK] Bo qua remix Moment Bank vi thieu TELEGRAM_BOT_TOKEN.")
             return []
@@ -1024,7 +1404,6 @@ class AGAEditor:
                 continue
             if anchor_mid is not None and int(m["id"]) == int(anchor_mid):
                 continue
-            # Chan cung: khong lay canh can canh cay canh vao bai AFFILIATE ban do khong phai cay
             if content_type == "AFFILIATE" and not is_plant_product and str(m.get("category") or "").upper() == "CAY_CANH":
                 continue
             eligible.append(m)
@@ -1050,8 +1429,8 @@ class AGAEditor:
         sel_prompt = (
             f"Bạn là AI 2 Đạo diễn Remix Reels (chế độ khắt khe). Hãy chọn tối đa {effective_max} khoảnh khắc từ Moment Bank để ghép phụ trợ cho Video Chủ Đạo (Anchor).\n"
             "QUY TẮC SẮT BẮT BUỘC:\n"
-            "1. Nếu content_type='AFFILIATE': CHỈ được chọn khoảnh khắc quay KHÔNG GIAN PHÒNG RỘNG/BỪA BỘN/BỐI CẢNH ĐỜI SỐNG để làm Cảnh 1 mở đầu nỗi đau. TUYỆT ĐỐI CẤM chọn bất kỳ clip nào quay cận cảnh 1 đồ vật/sản phẩm khác không liên quan (ví dụ: chậu cây cảnh, máy in nhiệt, phím joystick, đồ công nghệ, hộp đồ chơi...) vào bài bán gương/bàn ghế/nội thất.\n"
-            "2. Đọc thật kỹ mô tả 'desc' của từng moment. Nếu trong kho KHÔNG có khoảnh khắc nào thật sự khớp bối cảnh không gian với sản phẩm Anchor, BẮT BUỘC trả về danh sách rỗng [] (dùng 100% video gốc Anchor còn hay và sạch hơn gấp nhiều lần việc ghép lạc quẻ).\n"
+            "1. Nếu content_type='AFFILIATE': CHỈ được chọn khoảnh khắc quay KHÔNG GIAN PHÒNG RỘNG/BỪA BỘN/BỐI CẢNH ĐỜI SỐNG để làm Cảnh 1 mở đầu nỗi đau. TUYỆT ĐỐI CẤM chọn bất kỳ clip nào quay cận cảnh 1 đồ vật/sản phẩm khác không liên quan (chậu cây, máy in, bàn phím, đồ công nghệ...) vào bài bán gương/bàn ghế/nội thất.\n"
+            "2. Đọc thật kỹ mô tả 'desc'. Nếu KHÔNG có khoảnh khắc nào thật sự khớp bối cảnh không gian với Anchor, BẮT BUỘC trả về [] (dùng 100% Anchor sạch).\n"
             "Chỉ trả về 1 JSON thuần: "
             '{"selected_moment_ids":[],"reason":"1 câu giải thích ngắn"}'
         )
@@ -1111,6 +1490,53 @@ class AGAEditor:
 
         return downloaded_moments
 
+    def _resolve_style_pack(
+        self,
+        requested_style: str,
+        category: str,
+        is_experiment: bool,
+        active_exp: Optional[Dict[str, Any]],
+    ) -> Tuple[str, Dict[str, Any], Optional[str], Optional[str]]:
+        """
+        Chot goi hieu ung CapCut-Style v6.
+        Neu dang co thi nghiem A/B tuan lien quan den hieu ung (RENDER_STYLE / TRANSITION / SFX / KARAOKE)
+        va bai nay la bai thu nghiem -> ep dung dung bien so variant de do luong chinh xac.
+        """
+        default_by_cat = {
+            "CAY_CANH": "fresh_nature_reveal",
+            "PHOI_KHONG_GIAN": "cozy_story_pro",
+            "BAN_GHE": "aesthetic_glow_clean",
+            "DECOR": "capcut_fast_sfx_karaoke",
+        }
+        style_code = requested_style if requested_style in STYLE_PACKS else default_by_cat.get(category.upper(), "capcut_fast_sfx_karaoke")
+        cfg = dict(STYLE_PACKS[style_code])
+        exp_var: Optional[str] = None
+        exp_val: Optional[str] = None
+
+        if active_exp and str(active_exp.get("target_ai") or "ALL").upper() in ("ALL", "AI2"):
+            vname = str(active_exp.get("variable_name") or "").upper()
+            chosen_v = str(active_exp.get("variant_value") if is_experiment else active_exp.get("control_value") or "").strip()
+            if vname == "RENDER_STYLE" and chosen_v in STYLE_PACKS:
+                style_code = chosen_v
+                cfg = dict(STYLE_PACKS[style_code])
+                exp_var, exp_val = vname, chosen_v
+            elif vname == "TRANSITION_PACK" and chosen_v in TRANSITION_PACKS:
+                cfg["transition_pack"] = chosen_v
+                exp_var, exp_val = vname, chosen_v
+            elif vname == "COLOR_PRESET" and chosen_v in COLOR_PRESETS:
+                cfg["color_preset"] = chosen_v
+                exp_var, exp_val = vname, chosen_v
+            elif vname == "SFX_MODE":
+                cfg["has_sfx"] = chosen_v.lower() in ("on", "true", "1", "yes", "co")
+                exp_var, exp_val = vname, chosen_v
+            elif vname == "KARAOKE_SUB":
+                cfg["has_karaoke_sub"] = chosen_v.lower() in ("on", "true", "1", "yes", "co")
+                exp_var, exp_val = vname, chosen_v
+            elif vname:
+                exp_var, exp_val = vname, chosen_v
+
+        return style_code, cfg, exp_var, exp_val
+
     def _analyze_and_write_remix_script(
         self,
         clips: List[Dict[str, Any]],
@@ -1119,9 +1545,9 @@ class AGAEditor:
         work_dir: Path,
     ) -> Dict[str, Any]:
         """
-        TRAI TIM PRO REMIX v5.1:
-        Gemini XEM TRUC TIEP cac clip -> Loc bo canh xuong/kho hang -> Viet 5-6 canh khoa 1-1.
-        Rao chan cung phia Python: Bai AFFILIATE cam tuyet doi MOMENT_BANK o Canh 2..Canh cuoi (CTA).
+        TRAI TIM PRO REMIX v6.0:
+        Gemini XEM TRUC TIEP cac clip + DOC PLAYBOOK AI2 + TOP 3 THANG/THUA + GIA THUYET A/B
+        -> Loc canh xuong -> Chon goi hieu ung CapCut-Style phu hop -> Viet 5-6 canh khoa 1-1.
         """
         brief_ctx = script_data.get("brief_context") or {}
         content_type = str(job.get("content_type") or brief_ctx.get("content_type") or "KEO_FOLLOW").upper()
@@ -1130,26 +1556,32 @@ class AGAEditor:
         pain_points = brief_ctx.get("pain_points") or []
         angle = brief_ctx.get("ai4_angle_brief") or {}
         has_moments = any(c.get("clip_role") == "MOMENT_BANK" for c in clips)
+        is_experiment = bool(job.get("is_experiment") or script_data.get("is_experiment"))
+        exp_hypothesis = str(job.get("experiment_hypothesis") or script_data.get("experiment_hypothesis") or "").strip()
+        active_exp = self.learning_ctx.get("active_experiment")
 
         sys_prompt = (
-            "Bạn là AI 2 — Đạo diễn Pro Remix kiêm Biên kịch Visual-First cho kênh 'Trang Trí Nhà Đẹp' (Facebook Reels Việt Nam).\n"
+            "Bạn là AI 2 — Đạo diễn Pro Remix & Kỹ thuật dựng CapCut-Style v6 cho kênh 'Trang Trí Nhà Đẹp' (Facebook Reels Việt Nam).\n"
             "NHIỆM VỤ BẮT BUỘC:\n"
-            "1. XEM THẬT KỸ từng giây của các video ANCHOR (chủ đạo) và MOMENT_BANK (nếu có).\n"
+            "1. HỌC TỪ DỮ LIỆU THẬT TRƯỚC KHI VIẾT:\n"
+            "   - Tuân thủ nghiêm 'active_playbook_rules' của AI 2.\n"
+            "   - Đối chiếu 'top_winners' (để lặp lại kiểu câu Hook mở đầu, nhịp cắt và render_style_code đang kéo nhiều view/giữ chân 3s cao) và né cách mở đầu của 'bottom_losers'.\n"
+            "   - Nếu bài có cờ is_experiment=true hoặc có 'active_weekly_experiment', HÃY ÁP DỤNG ĐÚNG giả thuyết thử nghiệm vào câu Hook/phong cách dựng.\n"
             "2. THẨM ĐỊNH THẨM MỸ & LỌC CẢNH XẤU:\n"
             "   - Chấm aesthetic_score (1-10) cho video ANCHOR.\n"
-            "   - TUYỆT ĐỐI BỎ QUA các clip/đoạn quay trong xưởng gỗ bừa bộn, kho hàng, nền xi măng bẩn hoặc người bán hàng đứng cầm sản phẩm tại xưởng nếu đã có clip quay sản phẩm đặt gọn đẹp trong phòng thật.\n"
+            "   - TUYỆT ĐỐI BỎ QUA đoạn quay trong xưởng gỗ bừa bộn, kho hàng, nền xi măng bẩn hoặc người bán đứng cầm đồ tại xưởng nếu đã có cảnh đặt đẹp trong phòng thật.\n"
             "   - Chỉ trả aesthetic_passed=false nếu TOÀN BỘ ANCHOR quá xấu không lấy được cảnh sạch.\n"
-            "3. DỰNG KỊCH BẢN KHÓA 1-1 (5 đến 6 cảnh, tổng 14–22 giây):\n"
+            "3. CHỌN GÓI HIỆU ỨNG CAPCUT-STYLE (render_style_code):\n"
+            "   - Chọn 1 mã phù hợp nhất từ danh sách 'available_style_packs' (dựa trên không gian video + công thức đang thắng ở top_winners).\n"
+            "   - Nếu có 2 clip đối lập rõ rệt (Trước bừa bộn / Sau gọn đẹp) muốn chia đôi màn hình ở Cảnh 1, có thể điền thêm 'split_clip_id' (khác clip_id) ở Cảnh 1; nếu không chắc chắn thì để split_clip_id = null.\n"
+            "4. DỰNG KỊCH BẢN KHÓA 1-1 (5 đến 6 cảnh, tổng 14–22 giây):\n"
             "   - QUY TẮC CỨNG CHO BÀI AFFILIATE:\n"
-            "     • Cảnh cuối cùng (cảnh chốt CTA) BẮT BUỘC phải là clip ANCHOR quay rõ sản phẩm đẹp nhất trong phòng — TUYỆT ĐỐI CẤM dùng MOMENT_BANK ở cảnh cuối.\n"
-            "     • Chỉ được dùng MOMENT_BANK ở Cảnh 1 (Hook bối cảnh) NẾU cảnh đó thực sự ăn khớp mạch chuyện; từ Cảnh 2 đến Cảnh cuối dùng 100% ANCHOR.\n"
-            "     • Nếu clip MOMENT_BANK đi kèm bị lệch chủ đề (quay vật thể khác), BỎ QUA hoàn toàn clip đó và dùng 100% ANCHOR.\n"
-            "   - MỖI CẢNH: Chọn [visual_start_sec, visual_end_sec] sạch (2.0–3.8 giây), ghi trung thực what_is_actually_shown, và viết voiceover 6–10 từ tiếng Việt KHỚP 100% kích thước, màu sắc, hành động đang thấy (không được nói 'nhỏ gọn' trên cảnh vật to lớn, không nói 'phòng tối' trên cảnh cận khung gỗ sáng).\n"
-            "   - CẤM văn mẫu sáo rỗng ('chỉ vài chục cành', 'sản phẩm tuyệt vời'), CẤM gắn URL/link.\n"
-            "   - Nếu content_type='AFFILIATE': câu cuối gợi nhẹ tự nhiên trên chính hình ảnh sản phẩm (VD: 'Ai ưng mẫu gương này mình để ở bình luận nhé').\n"
-            "   - Nếu content_type='KEO_FOLLOW': chia sẻ cảm hứng/mẹo decor cuốn hút, câu cuối gợi mở tương tác tự nhiên.\n\n"
+            "     • Cảnh cuối cùng (cảnh chốt CTA) BẮT BUỘC phải là clip ANCHOR quay rõ sản phẩm đẹp nhất trong phòng — CẤM dùng MOMENT_BANK ở cảnh cuối.\n"
+            "     • Chỉ được dùng MOMENT_BANK ở Cảnh 1 nếu thật sự ăn khớp mạch chuyện; từ Cảnh 2 đến Cảnh cuối dùng 100% ANCHOR.\n"
+            "   - MỖI CẢNH: Chọn [visual_start_sec, visual_end_sec] sạch (2.0–3.8 giây), ghi trung thực what_is_actually_shown, và viết voiceover 6–10 từ tiếng Việt KHỚP 100% kích thước, màu sắc, hành động đang thấy.\n"
+            "   - CẤM văn mẫu sáo rỗng ('chỉ vài chục cành', 'sản phẩm tuyệt vời'), CẤM gắn URL/link.\n\n"
             "CHỈ TRẢ VỀ 1 JSON THUẦN ĐÚNG SCHEMA:\n"
-            '{"aesthetic_passed":true,"aesthetic_score":8.5,"aesthetic_notes":"...","title_internal":"...","hook_banner_text":"4-7 từ cực gắt khớp Cảnh 1","caption_text":"2-3 dòng tự nhiên, không chứa link","hashtags":["#trangtrinhadep","#decorphong","#noithat"],"bgm_mood":"lofi_warm_acoustic","visual_scenes":[{"scene_index":1,"clip_id":"anchor_01","visual_start_sec":0.0,"visual_end_sec":3.0,"what_is_actually_shown":"...","voiceover":"6-10 từ khớp đúng cảnh này","on_screen_text":"4-7 từ nổi bật","motion_effect":"zoom_in_slow"}]}'
+            '{"aesthetic_passed":true,"aesthetic_score":8.5,"aesthetic_notes":"...","title_internal":"...","actual_hook_type":"CON_SO_DIEN_TICH|TRUOC_SAU|LOI_SAI|CAU_HOI_KHACH|TO_MO","render_style_code":"capcut_fast_sfx_karaoke","hook_banner_text":"4-7 từ cực gắt khớp Cảnh 1","caption_text":"2-3 dòng tự nhiên, không chứa link","hashtags":["#trangtrinhadep","#decorphong","#noithat"],"bgm_mood":"lofi_warm_acoustic","visual_scenes":[{"scene_index":1,"clip_id":"anchor_01","split_clip_id":null,"visual_start_sec":0.0,"visual_end_sec":3.0,"what_is_actually_shown":"...","voiceover":"6-10 từ khớp đúng cảnh này","on_screen_text":"4-7 từ nổi bật","motion_effect":"zoom_in_slow"}]}'
         )
 
         meta_payload = {
@@ -1158,6 +1590,13 @@ class AGAEditor:
             "price_vnd": price_vnd,
             "pain_points": pain_points,
             "angle_reference": angle,
+            "ai1_is_experiment": is_experiment,
+            "ai1_experiment_hypothesis": exp_hypothesis,
+            "active_playbook_rules": self.learning_ctx.get("playbook_rules") or [],
+            "top_winners": self.learning_ctx.get("top_winners") or [],
+            "bottom_losers": self.learning_ctx.get("bottom_losers") or [],
+            "active_weekly_experiment": active_exp,
+            "available_style_packs": {k: v["desc"] for k, v in STYLE_PACKS.items()},
             "has_moment_bank_clips": has_moments,
             "clips_available": [
                 {
@@ -1175,7 +1614,7 @@ class AGAEditor:
         proxy_dir = work_dir / "vision_proxy"
         proxy_dir.mkdir(parents=True, exist_ok=True)
         video_parts: List[Dict[str, Any]] = [
-            {"text": "THÔNG TIN NGỮ CẢNH & KHO CLIP REMIX (ANCHOR + MOMENT_BANK):\n" + json.dumps(meta_payload, ensure_ascii=False)}
+            {"text": "THÔNG TIN NGỮ CẢNH, PLAYBOOK TỰ HỌC v6 & KHO CLIP REMIX:\n" + json.dumps(meta_payload, ensure_ascii=False)}
         ]
         total_b64_bytes = 0
         video_attached = 0
@@ -1193,16 +1632,16 @@ class AGAEditor:
         res: Dict[str, Any] = {}
         if video_attached > 0:
             try:
-                print(f"  [PRO REMIX v5.1] Dang cho Gemini xem truc tiep {video_attached} clip ({total_b64_bytes / 1024:.0f} KB)...")
+                print(f"  [PRO REMIX v6.0] Dang cho Gemini xem truc tiep {video_attached} clip ({total_b64_bytes / 1024:.0f} KB)...")
                 res = self.gemini.call_json(sys_prompt, video_parts, temperature=0.25)
             except Exception as exc:
                 print(f"  [WARN] Gemini xem MP4 truc tiep gap loi ({exc}) -> chuyen sang Storyboard khung hinh.")
 
         if not res or not res.get("visual_scenes"):
             sb_parts = [
-                {"text": "THÔNG TIN NGỮ CẢNH & KHO CLIP REMIX:\n" + json.dumps(meta_payload, ensure_ascii=False)}
+                {"text": "THÔNG TIN NGỮ CẢNH, PLAYBOOK TỰ HỌC v6 & KHO CLIP REMIX:\n" + json.dumps(meta_payload, ensure_ascii=False)}
             ] + self._build_storyboard_parts(clips, work_dir)
-            print("  [PRO REMIX v5.1] Dang phan tich Storyboard tung moc giay...")
+            print("  [PRO REMIX v6.0] Dang phan tich Storyboard tung moc giay...")
             res = self.gemini.call_json(sys_prompt, sb_parts, temperature=0.25)
 
         clip_map = {c["clip_id"]: c for c in clips}
@@ -1218,6 +1657,9 @@ class AGAEditor:
             cid = str(sc.get("clip_id") or "")
             if cid not in clip_map:
                 cid = anchor_ids[(idx_s - 1) % len(anchor_ids)]
+            split_cid = sc.get("split_clip_id")
+            if split_cid not in clip_map or split_cid == cid or idx_s > 1:
+                split_cid = None
             c_dur = float(clip_map[cid]["duration_sec"])
             vs = max(0.0, min(float(sc.get("visual_start_sec") or 0.0), max(0.0, c_dur - 1.0)))
             ve = float(sc.get("visual_end_sec") or (vs + 2.8))
@@ -1229,6 +1671,7 @@ class AGAEditor:
                 {
                     "scene_index": len(clean_scenes) + 1,
                     "clip_id": cid,
+                    "split_clip_id": split_cid,
                     "clip_role": clip_map[cid].get("clip_role", "ANCHOR"),
                     "moment_id": clip_map[cid].get("moment_id"),
                     "visual_start_sec": round(vs, 2),
@@ -1241,10 +1684,9 @@ class AGAEditor:
             )
 
         if len(clean_scenes) < 3:
-            raise RuntimeError("Pro Remix v5.1 khong tao duoc du canh khop hinh (>= 3 canh).")
+            raise RuntimeError("Pro Remix v6.0 khong tao duoc du canh khop hinh (>= 3 canh).")
 
-        # RAO CHAN CUNG PHIA CODE CHO BAI AFFILIATE:
-        # Tu Canh 2 den Canh cuoi (dac biet Canh chot CTA) tuyet doi khong duoc la MOMENT_BANK
+        # RAO CHAN CUNG CHO BAI AFFILIATE: Tu Canh 2 den Canh cuoi tuyet doi la ANCHOR
         if content_type == "AFFILIATE":
             best_anchor = max(anchor_clips_only, key=lambda c: (0 if c.get("is_from_image") else 1, float(c.get("duration_sec") or 0.0)))
             for s_i, sc in enumerate(clean_scenes):
@@ -1252,10 +1694,11 @@ class AGAEditor:
                     ba_dur = float(best_anchor["duration_sec"])
                     new_st = round(max(0.0, ba_dur - 3.2), 2) if s_i == len(clean_scenes) - 1 else round(min(2.0, max(0.0, ba_dur - 3.0)), 2)
                     print(
-                        f"  [HARD GUARD v5.1] Canh {sc['scene_index']} (AFFILIATE) bi gan {sc['clip_id']} (MOMENT_BANK) "
-                        f"-> tu dong ep ve ANCHOR {best_anchor['clip_id']} ({new_st:.1f}-{ba_dur:.1f}s) de tranh lech san pham!"
+                        f"  [HARD GUARD v6.0] Canh {sc['scene_index']} (AFFILIATE) bi gan {sc['clip_id']} (MOMENT_BANK) "
+                        f"-> tu dong ep ve ANCHOR {best_anchor['clip_id']} ({new_st:.1f}-{ba_dur:.1f}s)!"
                     )
                     sc["clip_id"] = best_anchor["clip_id"]
+                    sc["split_clip_id"] = None
                     sc["clip_role"] = "ANCHOR"
                     sc["moment_id"] = None
                     sc["visual_start_sec"] = new_st
@@ -1271,30 +1714,51 @@ class AGAEditor:
         clips: List[Dict[str, Any]],
         tts_timestamps: List[Dict[str, Any]],
         total_dur: float,
+        style_code: str,
+        style_cfg: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Xay dung timeline KHOA 1-1: Canh i dung dung clip_id va visual_start_sec cua Canh i."""
+        """Xay dung timeline KHOA 1-1 kem cau hinh chuyen canh xfade, SFX & Karaoke Sub."""
         clip_map = {c["clip_id"]: c for c in clips}
         timeline_cuts: List[Dict[str, Any]] = []
         subtitle_blocks: List[Dict[str, Any]] = []
+
+        trans_pack = str(style_cfg.get("transition_pack") or "whip_slide")
+        trans_list = TRANSITION_PACKS.get(trans_pack, [])
+        can_xfade = bool(trans_list) and len(tts_timestamps) >= 2 and all(float(t["slot_dur_sec"]) >= 1.1 for t in tts_timestamps)
+        # Can chuan theo boi so khung hinh 30fps (8 frames = 0.2667s, 4 frames = 0.1333s)
+        td = round(8.0 / 30.0, 4) if can_xfade else 0.0
+        half_td = round(4.0 / 30.0, 4) if can_xfade else 0.0
+        pad_safety = 0.067 if can_xfade else 0.0
+
+        n_cuts = len(tts_timestamps)
+        cum_sec = 0.0
+        transition_offsets: List[float] = []
 
         for idx, ts in enumerate(tts_timestamps, start=1):
             cid = ts["clip_id"]
             c_dur = float(clip_map[cid]["duration_sec"])
             slot_dur = float(ts["slot_dur_sec"])
+            if can_xfade:
+                if idx == 1 or idx == n_cuts:
+                    render_dur = round(slot_dur + half_td + pad_safety, 3)
+                else:
+                    render_dur = round(slot_dur + td + pad_safety, 3)
+            else:
+                render_dur = round(slot_dur, 3)
+
             vs = float(ts["visual_start_sec"])
             slow_factor = 1.0
-
             avail = max(0.2, c_dur - vs)
-            if avail >= slot_dur:
+            if avail >= render_dur:
                 src_start = vs
-                src_read = slot_dur
-            elif c_dur >= slot_dur:
-                src_start = max(0.0, c_dur - slot_dur)
-                src_read = slot_dur
+                src_read = render_dur
+            elif c_dur >= render_dur:
+                src_start = max(0.0, c_dur - render_dur)
+                src_read = render_dur
             else:
                 src_start = max(0.0, min(vs, max(0.0, c_dur - 1.0)))
                 avail2 = max(0.4, c_dur - src_start)
-                slow_factor = min(1.5, slot_dur / avail2)
+                slow_factor = min(1.5, render_dur / avail2)
                 src_read = avail2
 
             timeline_cuts.append(
@@ -1302,10 +1766,12 @@ class AGAEditor:
                     "cut_index": idx,
                     "scene_index": ts["scene_index"],
                     "source_clip_id": cid,
+                    "split_clip_id": ts.get("split_clip_id"),
                     "source_role": clip_map[cid].get("clip_role", "ANCHOR"),
                     "source_start_sec": round(src_start, 3),
                     "source_read_sec": round(src_read, 3),
                     "output_dur_sec": round(slot_dur, 3),
+                    "render_dur_sec": render_dur,
                     "slow_factor": round(slow_factor, 4),
                     "timeline_start_sec": ts["start_sec"],
                     "timeline_end_sec": ts["end_sec"],
@@ -1313,9 +1779,13 @@ class AGAEditor:
                 }
             )
 
+            if idx < n_cuts:
+                cum_sec += slot_dur
+                transition_offsets.append(round(cum_sec - half_td, 3))
+
             txt = re.sub(r"\s+", " ", str(ts["text"] or "")).strip()
             st = float(ts["start_sec"])
-            is_last = idx == len(tts_timestamps)
+            is_last = idx == n_cuts
             en = min(float(ts["end_sec"]) - 0.04, float(ts["speech_end_sec"]) + (0.35 if is_last else 0.06))
             words = txt.split()
             if len(words) <= 6:
@@ -1351,8 +1821,14 @@ class AGAEditor:
         return {
             "render_profile": self.render_profile,
             "total_duration_sec": round(total_dur, 3),
-            "color_grade_preset": "warm_bright_v5_unified",
-            "bgm_mood": vplan.get("bgm_mood") or "lofi_warm_acoustic",
+            "render_style_code": style_code,
+            "transition_pack": trans_pack if can_xfade else "cut_clean",
+            "transition_dur_sec": td,
+            "transition_offsets": transition_offsets,
+            "color_preset": str(style_cfg.get("color_preset") or "warm_bright"),
+            "has_sfx": bool(style_cfg.get("has_sfx", True)),
+            "has_karaoke_sub": bool(style_cfg.get("has_karaoke_sub", True)),
+            "bgm_mood": vplan.get("bgm_mood") or style_cfg.get("bgm_mood") or "lofi_warm_acoustic",
             "bgm_volume_db": -22.0,
             "hook_banner": {
                 "text": hook_text,
@@ -1381,6 +1857,42 @@ class AGAEditor:
         print("  [BGM] Thu muc assets/bgm/ trong -> tu tao nhac nen Lo-fi Rhodes am em (0d, sach ban quyen).")
         return generate_warm_lofi_bgm(work_dir / "warm_lofi_bgm.wav", duration_sec=max(20.0, total_dur + 4.0))
 
+    def _render_split_segment(
+        self,
+        top_src: str,
+        bot_src: str,
+        out_mp4: Path,
+        width: int,
+        height: int,
+        fps: int,
+        render_dur: float,
+        color_filter: str,
+        work_dir: Path,
+    ) -> None:
+        half_h = (height // 2) - ((height // 2) % 2)
+        badge_png = create_split_before_after_overlay_png(work_dir / f"split_badge_{out_mp4.stem}.png", width, height, self.font_path)
+        fc = (
+            f"[0:v]fps={fps},scale={width}:{half_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={width}:{half_h},setsar=1,tpad=stop_mode=clone:stop_duration=3.0[top];"
+            f"[1:v]fps={fps},scale={width}:{half_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={width}:{half_h},setsar=1,tpad=stop_mode=clone:stop_duration=3.0[bot];"
+            f"[top][bot]vstack=inputs=2,{color_filter}[vs];"
+            f"[vs][2:v]overlay=0:0,setsar=1[vout]"
+        )
+        run_cmd(
+            [
+                "ffmpeg", "-y",
+                "-i", top_src, "-i", bot_src, "-i", str(badge_png),
+                "-filter_complex", fc,
+                "-map", "[vout]",
+                "-t", f"{render_dur:.3f}",
+                "-r", str(fps), "-video_track_timescale", "30000",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
+                str(out_mp4),
+            ],
+            timeout=120,
+        )
+
     def _render_ffmpeg(
         self,
         spec: Dict[str, Any],
@@ -1395,21 +1907,34 @@ class AGAEditor:
         cuts_dir.mkdir(parents=True, exist_ok=True)
         scale_factor = width / 1080.0
 
-        color_filter = (
-            "eq=contrast=1.05:brightness=0.015:saturation=1.10,"
-            "colorbalance=rs=0.025:gs=0.01:bs=-0.015,"
-            "unsharp=5:5:0.65:5:5:0.0"
-        )
+        color_preset_name = str(spec.get("color_preset") or "warm_bright")
+        color_filter = COLOR_PRESETS.get(color_preset_name, COLOR_PRESETS["warm_bright"])
         seg_paths: List[Path] = []
 
         for cut in spec["timeline_cuts"]:
             c_idx = cut["cut_index"]
             src_path = clip_map[cut["source_clip_id"]]
+            split_cid = cut.get("split_clip_id")
             ss = float(cut["source_start_sec"])
-            out_dur = max(0.4, float(cut["output_dur_sec"]))
+            render_dur = max(0.4, float(cut.get("render_dur_sec") or cut["output_dur_sec"]))
             slow_f = float(cut.get("slow_factor") or 1.0)
             motion = cut.get("motion_effect", "zoom_in_slow")
             seg_out = cuts_dir / f"seg_{c_idx:03d}.mp4"
+
+            if split_cid and split_cid in clip_map and split_cid != cut["source_clip_id"]:
+                self._render_split_segment(
+                    top_src=clip_map[split_cid],
+                    bot_src=src_path,
+                    out_mp4=seg_out,
+                    width=width,
+                    height=height,
+                    fps=fps,
+                    render_dur=render_dur,
+                    color_filter=color_filter,
+                    work_dir=cuts_dir,
+                )
+                seg_paths.append(seg_out)
+                continue
 
             vf_parts: List[str] = []
             if slow_f > 1.02:
@@ -1422,7 +1947,7 @@ class AGAEditor:
                 vf_parts.append(
                     f"fps={fps},scale={pw}:{ph}:force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={pw}:{ph},"
-                    f"crop={width}:{height}:x='(iw-ow)*min(t/{out_dur:.3f},1)':y='(ih-oh)/2'"
+                    f"crop={width}:{height}:x='(iw-ow)*min(t/{render_dur:.3f},1)':y='(ih-oh)/2'"
                 )
             else:
                 vf_parts.append(
@@ -1445,7 +1970,7 @@ class AGAEditor:
                 [
                     "ffmpeg", "-y", "-ss", f"{ss:.3f}", "-i", src_path,
                     "-vf", full_vf,
-                    "-t", f"{out_dur:.3f}",
+                    "-t", f"{render_dur:.3f}",
                     "-r", str(fps), "-video_track_timescale", "30000",
                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
                     str(seg_out),
@@ -1454,14 +1979,47 @@ class AGAEditor:
             )
             seg_paths.append(seg_out)
 
-        concat_txt = cuts_dir / "concat_video.txt"
-        concat_txt.write_text(
-            "\n".join(f"file '{p.resolve().as_posix()}'" for p in seg_paths),
-            encoding="utf-8",
-        )
+        # Ghep cac phan canh bang FFmpeg xfade (chuyen canh muot) hoac concat (cut_clean)
         base_video = work_dir / "base_concat.mp4"
-        run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(base_video)])
+        trans_pack = str(spec.get("transition_pack") or "cut_clean")
+        trans_list = TRANSITION_PACKS.get(trans_pack, [])
+        td = float(spec.get("transition_dur_sec") or 0.0)
+        offsets = spec.get("transition_offsets") or []
 
+        if trans_list and td > 0.05 and len(seg_paths) >= 2 and len(offsets) == len(seg_paths) - 1:
+            xf_cmd = ["ffmpeg", "-y"]
+            for sp in seg_paths:
+                xf_cmd += ["-i", str(sp)]
+            xf_lines: List[str] = []
+            for i in range(len(seg_paths)):
+                xf_lines.append(f"[{i}:v]fps={fps},format=yuv420p,settb=1/30000[s{i}]")
+            cur_v = "[s0]"
+            for i in range(1, len(seg_paths)):
+                tr_name = trans_list[(i - 1) % len(trans_list)]
+                off_s = float(offsets[i - 1])
+                out_lbl = f"[xf{i}]"
+                xf_lines.append(
+                    f"{cur_v}[s{i}]xfade=transition={tr_name}:duration={td:.4f}:offset={off_s:.3f}{out_lbl}"
+                )
+                cur_v = out_lbl
+            xf_script = cuts_dir / "xfade_filter.txt"
+            xf_script.write_text(";\n".join(xf_lines), encoding="utf-8")
+            xf_cmd += [
+                "-filter_complex_script", str(xf_script),
+                "-map", cur_v,
+                "-r", str(fps), "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-an",
+                str(base_video),
+            ]
+            run_cmd(xf_cmd, timeout=240)
+        else:
+            concat_txt = cuts_dir / "concat_video.txt"
+            concat_txt.write_text(
+                "\n".join(f"file '{p.resolve().as_posix()}'" for p in seg_paths),
+                encoding="utf-8",
+            )
+            run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(base_video)])
+
+        # Tao overlays: Gradient + Hook Banner + Phu de (Karaoke Highlight hoac Static Clean)
         ov_dir = work_dir / "overlays"
         ov_dir.mkdir(parents=True, exist_ok=True)
         bk = self.seed["brand_kit"]
@@ -1492,27 +2050,73 @@ class AGAEditor:
             )
             overlays.append((h_png, float(hook.get("start_sec", 0.0)), float(hook.get("end_sec", 3.0))))
 
+        use_karaoke = bool(spec.get("has_karaoke_sub", True))
+        sub_font_sz = int(54 * scale_factor)
+
         for s_idx, sb in enumerate(spec.get("subtitle_blocks") or [], start=1):
-            s_png = ov_dir / f"sub_{s_idx:02d}.png"
-            create_text_card_png(
-                out_png=s_png,
-                canvas_w=width,
-                canvas_h=height,
-                text=str(sb["text"]),
-                y_pct=float(sb.get("y_pct", 68)),
-                bg_hex="#000000",
-                text_hex="#FFFFFF",
-                font_path=self.font_path,
-                font_size=int(54 * scale_factor),
-                safe_zone=safe_zone,
-                bg_alpha=0,
-                max_words_line=5,
-                style="reels_clean",
-            )
-            overlays.append((s_png, float(sb["start_sec"]), float(sb["end_sec"])))
+            sb_text = str(sb["text"]).strip()
+            sb_st = float(sb["start_sec"])
+            sb_en = float(sb["end_sec"])
+            sb_y = float(sb.get("y_pct", 68))
+            words = sb_text.split()
+
+            if use_karaoke and len(words) >= 3 and (sb_en - sb_st) >= 0.45:
+                step_w = 3 if len(words) >= 6 else 2
+                ranges = [(i, min(len(words), i + step_w)) for i in range(0, len(words), step_w)]
+                if len(ranges) >= 2 and (ranges[-1][1] - ranges[-1][0]) == 1:
+                    ranges[-2] = (ranges[-2][0], ranges[-1][1])
+                    ranges.pop()
+                tot_w = len(words)
+                cur_t = sb_st
+                for ri, (w_a, w_b) in enumerate(ranges):
+                    frac = (w_b - w_a) / max(1, tot_w)
+                    seg_en = sb_en if ri == len(ranges) - 1 else min(sb_en, cur_t + (sb_en - sb_st) * frac)
+                    k_png = ov_dir / f"sub_{s_idx:02d}_k{ri + 1}.png"
+                    create_karaoke_sub_png(
+                        out_png=k_png,
+                        canvas_w=width,
+                        canvas_h=height,
+                        text=sb_text,
+                        highlight_range=(w_a, w_b),
+                        y_pct=sb_y,
+                        font_path=self.font_path,
+                        font_size=sub_font_sz,
+                        safe_zone=safe_zone,
+                        max_words_line=5,
+                        highlight_hex="#FFE047",
+                    )
+                    overlays.append((k_png, round(cur_t, 3), round(max(cur_t + 0.08, seg_en - (0.01 if ri < len(ranges) - 1 else 0.0)), 3)))
+                    cur_t = seg_en
+            else:
+                s_png = ov_dir / f"sub_{s_idx:02d}.png"
+                create_text_card_png(
+                    out_png=s_png,
+                    canvas_w=width,
+                    canvas_h=height,
+                    text=sb_text,
+                    y_pct=sb_y,
+                    bg_hex="#000000",
+                    text_hex="#FFFFFF",
+                    font_path=self.font_path,
+                    font_size=sub_font_sz,
+                    safe_zone=safe_zone,
+                    bg_alpha=0,
+                    max_words_line=5,
+                    style="reels_clean",
+                )
+                overlays.append((s_png, sb_st, sb_en))
 
         total_dur = float(spec["total_duration_sec"])
         bgm_path = self._pick_or_generate_bgm(spec.get("bgm_mood", "lofi_warm_acoustic"), total_dur, work_dir)
+        use_sfx = bool(spec.get("has_sfx", True))
+        sfx_path: Optional[Path] = None
+        if use_sfx:
+            cta_t = float(spec["timeline_cuts"][-1]["timeline_start_sec"]) if len(spec["timeline_cuts"]) >= 2 else None
+            sfx_times = [float(o) for o in offsets] if offsets else [
+                float(c["timeline_end_sec"]) for c in spec["timeline_cuts"][:-1]
+            ]
+            sfx_path = generate_sfx_track(work_dir / "sfx_track.wav", total_dur, sfx_times, hook_time=0.06, cta_time=cta_t)
+
         cmd = [
             "ffmpeg", "-y",
             "-i", str(base_video),
@@ -1520,7 +2124,14 @@ class AGAEditor:
             "-stream_loop", "-1", "-i", str(bgm_path),
             "-i", str(grad_png),
         ]
-        ov_start_idx = 4
+        sfx_input_idx: Optional[int] = None
+        if sfx_path is not None:
+            sfx_input_idx = 4
+            cmd += ["-i", str(sfx_path)]
+            ov_start_idx = 5
+        else:
+            ov_start_idx = 4
+
         for png_path, _, _ in overlays:
             cmd += ["-i", str(png_path)]
 
@@ -1536,10 +2147,17 @@ class AGAEditor:
 
         bgm_db = float(spec.get("bgm_volume_db", -22.0))
         fade_out_st = max(0.0, total_dur - 0.85)
-        filter_lines.append(
-            f"[2:a]volume={bgm_db}dB,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_st:.2f}:d=0.80[bgm];"
-            f"[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
-        )
+        if sfx_input_idx is not None:
+            filter_lines.append(
+                f"[2:a]volume={bgm_db}dB,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_st:.2f}:d=0.80[bgm];"
+                f"[{sfx_input_idx}:a]volume=-10dB[sfx];"
+                f"[1:a][bgm][sfx]amix=inputs=3:duration=first:dropout_transition=2:normalize=0[aout]"
+            )
+        else:
+            filter_lines.append(
+                f"[2:a]volume={bgm_db}dB,afade=t=in:st=0:d=0.35,afade=t=out:st={fade_out_st:.2f}:d=0.80[bgm];"
+                f"[1:a][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+            )
 
         fc_script = work_dir / "filter_complex.txt"
         fc_script.write_text(";\n".join(filter_lines), encoding="utf-8")
@@ -1559,7 +2177,6 @@ class AGAEditor:
         tts_timestamps: List[Dict[str, Any]],
         work_dir: Path,
     ) -> Tuple[str, str]:
-        """Semantic Visual QA: Doi chieu tung cap (Khung hinh thuc te + Cau thoai) tren file MP4 da xuat."""
         meta = ffprobe_media(final_mp4)
         if not meta["ok"] or not meta["has_video"] or not meta["has_audio"]:
             return "FAILED", "File MP4 thiếu luồng hình ảnh hoặc âm thanh."
@@ -1617,10 +2234,12 @@ class AGAEditor:
         final_mp4: Path,
         dry_run: bool,
     ) -> Dict[str, Any]:
-        """Thuc thi tron ven 1 luot dung (Phan tich -> TTS -> FFmpeg -> Semantic QA) trong thu muc rieng."""
         pass_dir.mkdir(parents=True, exist_ok=True)
         brief_ctx = script_data.get("brief_context") or {}
         job_id = int(job["id"])
+        category = str(brief_ctx.get("category") or job.get("category") or "DECOR").upper()
+        is_experiment = bool(job.get("is_experiment") or script_data.get("is_experiment"))
+        active_exp = self.learning_ctx.get("active_experiment")
 
         vplan = self._analyze_and_write_remix_script(clips, job, script_data, pass_dir)
         aes_score = float(vplan.get("aesthetic_score") or 7.5)
@@ -1632,6 +2251,13 @@ class AGAEditor:
                 "aes_score": aes_score,
                 "aes_notes": str(vplan.get("aesthetic_notes") or "Video goc xau/roi"),
             }
+
+        style_code, style_cfg, exp_var, exp_val = self._resolve_style_pack(
+            requested_style=str(vplan.get("render_style_code") or ""),
+            category=category,
+            is_experiment=is_experiment,
+            active_exp=active_exp,
+        )
 
         visual_scenes = vplan["visual_scenes"]
         used_moment_ids = set()
@@ -1647,8 +2273,9 @@ class AGAEditor:
                     used_moment_ids.add(int(sc["moment_id"]))
             else:
                 anchor_scene_cnt += 1
+            split_tag = f" + SPLIT:{sc['split_clip_id']}" if sc.get("split_clip_id") else ""
             print(
-                f"    - Canh {sc['scene_index']} [{sc['clip_id']} | {sc['clip_role']} | "
+                f"    - Canh {sc['scene_index']} [{sc['clip_id']}{split_tag} | {sc['clip_role']} | "
                 f"{sc['visual_start_sec']:.1f}-{sc['visual_end_sec']:.1f}s]: \"{sc['voiceover']}\" "
                 f"(Hinh: {sc['what_is_actually_shown'][:65]})"
             )
@@ -1658,8 +2285,12 @@ class AGAEditor:
         )
         avg_wps = round(sum(x["word_count"] for x in tts_timestamps) / max(total_dur, 0.1), 2)
         print(
-            f"  [TTS v5.1] Tong thoi luong: {total_dur:.2f}s (+0.55s duoi) | Engine: {used_eng} | "
+            f"  [TTS v6.0] Tong thoi luong: {total_dur:.2f}s (+0.55s duoi) | Engine: {used_eng} | "
             f"Toc do: {avg_wps} tu/giay | Remix: {anchor_scene_cnt} Anchor + {moment_scene_cnt} Moment"
+        )
+        print(
+            f"  [STYLE v6.0] Pack={style_code} | xfade={style_cfg['transition_pack']} | "
+            f"Color={style_cfg['color_preset']} | SFX={style_cfg['has_sfx']} | Karaoke={style_cfg['has_karaoke_sub']}"
         )
 
         if not dry_run:
@@ -1673,7 +2304,7 @@ class AGAEditor:
                 },
             )
 
-        clean_spec = self._build_locked_spec(vplan, clips, tts_timestamps, total_dur)
+        clean_spec = self._build_locked_spec(vplan, clips, tts_timestamps, total_dur, style_code, style_cfg)
         self._render_ffmpeg(clean_spec, clips, voiceover_wav, pass_dir, final_mp4)
         final_info = ffprobe_media(final_mp4)
         print(
@@ -1684,6 +2315,35 @@ class AGAEditor:
 
         qa_status, qa_notes = self._run_visual_qa(final_mp4, tts_timestamps, pass_dir)
         print(f"  [SEMANTIC QA] {qa_status}: {qa_notes}")
+
+        actual_hook_spoken = visual_scenes[0]["voiceover"] if visual_scenes else str(vplan.get("hook_banner_text") or "")
+        vo_summary = " | ".join(sc["voiceover"] for sc in visual_scenes)[:580]
+        video_dna = {
+            "video_job_id": job_id,
+            "script_id": int(job["script_id"]),
+            "page_id": str(job.get("page_id") or self.page_id),
+            "niche_group": str(self.learning_ctx.get("niche_group") or "HOME_DECOR"),
+            "content_type": str(job.get("content_type") or brief_ctx.get("content_type") or "KEO_FOLLOW").upper(),
+            "category": category,
+            "series_name": job.get("series_name") or script_data.get("series_name"),
+            "actual_hook_text": actual_hook_spoken[:280],
+            "actual_hook_type": str(vplan.get("actual_hook_type") or "TO_MO").upper()[:60],
+            "actual_voiceover_summary": vo_summary,
+            "render_style_code": style_code,
+            "transition_pack": clean_spec["transition_pack"],
+            "color_preset": clean_spec["color_preset"],
+            "bgm_mood": clean_spec["bgm_mood"],
+            "has_sfx": bool(clean_spec["has_sfx"]),
+            "has_karaoke_sub": bool(clean_spec["has_karaoke_sub"]),
+            "duration_sec": round(final_info["duration"], 2),
+            "anchor_scene_count": anchor_scene_cnt,
+            "moment_scene_count": moment_scene_cnt,
+            "used_moment_ids_json": sorted(used_moment_ids),
+            "is_experiment": is_experiment,
+            "experiment_id": int(active_exp["id"]) if active_exp and active_exp.get("id") else None,
+            "experiment_variable": exp_var,
+            "experiment_variant": exp_val,
+        }
 
         return {
             "aes_passed": True,
@@ -1697,6 +2357,7 @@ class AGAEditor:
             "anchor_scene_cnt": anchor_scene_cnt,
             "moment_scene_cnt": moment_scene_cnt,
             "used_moment_ids": used_moment_ids,
+            "video_dna": video_dna,
         }
 
     def process_job(self, job: Dict[str, Any], dry_run: bool = False) -> bool:
@@ -1704,7 +2365,7 @@ class AGAEditor:
         script_id = int(job["script_id"])
         brief_id = job.get("brief_id")
         title = job.get("title_internal") or f"Job #{job_id}"
-        print(f"\n=== [AI 2 PRO REMIX v5.1] XU LY VIDEO JOB #{job_id}: {title} ===")
+        print(f"\n=== [AI 2 PRO REMIX v6.0] XU LY VIDEO JOB #{job_id}: {title} ===")
 
         if not dry_run:
             self.worker.patch(f"/api/video-jobs/{job_id}", {"status": "TAGGING"})
@@ -1728,7 +2389,7 @@ class AGAEditor:
             real_anchors = [c for c in anchor_clips if not c.get("is_from_image", False)]
             real_dur = sum(float(c.get("duration_sec") or 0.0) for c in real_anchors)
             if len(real_anchors) >= 1 and real_dur >= 8.0 and len(real_anchors) < len(anchor_clips):
-                print(f"  [ANCHOR FILTER v5.1] Da co {real_dur:.1f}s video dong that -> loai bo {len(anchor_clips) - len(real_anchors)} anh tinh.")
+                print(f"  [ANCHOR FILTER v6.0] Da co {real_dur:.1f}s video dong that -> loai bo {len(anchor_clips) - len(real_anchors)} anh tinh.")
                 anchor_clips = real_anchors
             if not anchor_clips:
                 raise RuntimeError(f"Job #{job_id}: Khong tai duoc clip/anh hop le nao tu {len(raw_media)} link.")
@@ -1737,7 +2398,6 @@ class AGAEditor:
             all_clips = anchor_clips[:3] + moment_clips
             final_mp4 = self.output_dir / f"job_{job_id}.mp4"
 
-            # Luot 1: Dung theo ke hoach Remix (Anchor + Moment Bank neu co)
             res = self._execute_render_pass(all_clips, job, script_data, work_dir / "pass_1", final_mp4, dry_run)
             if not res["aes_passed"]:
                 reason = f"Aesthetic Gate loai ({res['aes_score']:.1f}/10): {res['aes_notes']}"
@@ -1749,9 +2409,8 @@ class AGAEditor:
                     self.worker.notify("URGENT", f"⚠️ AI 2 TỪ CHỐI VIDEO GỐC XẤU (Job #{job_id})\n• {title}\n• {reason}")
                 return False
 
-            # Tu chua loi: Neu ban Remix bi Semantic QA cham FAILED va co dung Moment Bank -> dung lai 100% ANCHOR
             if res["qa_status"] == "FAILED" and res["moment_scene_cnt"] > 0:
-                print("  [AUTO-RETRY v5.1] Ban Remix khong dat Semantic QA -> tu dong dung lai bang 100% ANCHOR sach (bo Moment Bank)!")
+                print("  [AUTO-RETRY v6.0] Ban Remix khong dat Semantic QA -> tu dong dung lai bang 100% ANCHOR sach!")
                 res = self._execute_render_pass(anchor_clips[:3], job, script_data, work_dir / "pass_2", final_mp4, dry_run)
                 if not res["aes_passed"]:
                     return False
@@ -1762,11 +2421,18 @@ class AGAEditor:
             qa_status = res["qa_status"]
             qa_notes = res["qa_notes"]
             used_moment_ids = res["used_moment_ids"]
+            video_dna = res["video_dna"]
 
             final_title = str(vplan.get("title_internal") or title).strip()
             final_caption = str(vplan.get("caption_text") or job.get("caption_text") or "").strip()
             raw_tags = vplan.get("hashtags") or []
             final_tags = " ".join(raw_tags) if isinstance(raw_tags, list) and raw_tags else str(job.get("hashtags_text") or "")
+
+            print(
+                f"  [DNA v6.0] Style={video_dna['render_style_code']} | xfade={video_dna['transition_pack']} | "
+                f"Color={video_dna['color_preset']} | SFX={video_dna['has_sfx']} | Karaoke={video_dna['has_karaoke_sub']} | "
+                f"Hook=\"{video_dna['actual_hook_text'][:70]}\""
+            )
 
             meta_sidecar = self.output_dir / f"job_{job_id}.json"
             meta_sidecar.write_text(
@@ -1787,6 +2453,7 @@ class AGAEditor:
                         "visual_qa_status": qa_status,
                         "visual_qa_notes": qa_notes,
                         "used_moment_ids": sorted(used_moment_ids),
+                        "video_dna": video_dna,
                     },
                     ensure_ascii=False,
                     indent=2,
@@ -1809,6 +2476,12 @@ class AGAEditor:
                 )
                 self.worker.patch(f"/api/scripts/{script_id}", {"status": "PRODUCED"})
                 if qa_status != "FAILED":
+                    try:
+                        self.worker.post("/api/v6/video-dna", video_dna)
+                        print(f"  [D1 DNA OK] Da luu The ADN cho Job #{job_id} len Cloudflare D1.")
+                    except Exception as dna_exc:
+                        print(f"  [WARN] Khong luu duoc The ADN Job #{job_id}: {dna_exc}")
+
                     for mid in sorted(used_moment_ids):
                         try:
                             self.worker.post(f"/api/moments/{mid}/mark-used", {})
@@ -1832,6 +2505,18 @@ class AGAEditor:
         if not dry_run and int(page_state.get("autopilot_enabled", 1)) == 0:
             print("[PAUSE] Autopilot dang tat (/pause). Dung xuong dung AI 2.")
             return
+
+        self.learning_ctx = fetch_ai2_learning_context(self.worker, self.page_id)
+        exp_note = (
+            f"A/B={self.learning_ctx['active_experiment'].get('variable_name')}"
+            if self.learning_ctx.get("active_experiment")
+            else "Khong co A/B"
+        )
+        print(
+            f"[AI 2 LEARNING v6.0] Niche={self.learning_ctx['niche_group']} | "
+            f"Playbook={len(self.learning_ctx['playbook_rules'])} luat | "
+            f"TopWin={len(self.learning_ctx['top_winners'])} | BotLoss={len(self.learning_ctx['bottom_losers'])} | {exp_note}"
+        )
 
         jobs = self.worker.get(
             "/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": max_jobs}
@@ -1861,11 +2546,11 @@ class AGAEditor:
                     if next_status == "FAILED":
                         self.worker.notify("URGENT", f"❌ Lỗi dựng video Job #{jid}: {err_text}")
 
-        print(f"\n=== [AI 2 EDITOR] HOAN TAT: {ok_count}/{len(jobs[:max_jobs])} VIDEO DAT CHUAN ===")
+        print(f"\n=== [AI 2 EDITOR v6.0] HOAN TAT: {ok_count}/{len(jobs[:max_jobs])} VIDEO DAT CHUAN ===")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AI Group Action - AI 2 Pro Remix Director v5.1")
+    parser = argparse.ArgumentParser(description="AI Group Action - AI 2 Pro Remix Director & CapCut-Style v6.0")
     parser.add_argument("--job-id", type=int, default=None, help="Chi dung duy nhat 1 job ID cu the")
     parser.add_argument("--max-jobs", type=int, default=2, help="So video toi da dung moi phien chay")
     parser.add_argument("--output-dir", default="out", help="Thu muc luu file MP4 thanh pham")
