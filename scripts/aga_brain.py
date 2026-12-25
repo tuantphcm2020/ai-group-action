@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-AI GROUP ACTION - CORE BRAIN & SELF-LEARNING ENGINE (PRO REMIX v5.1)
-Chay tren GitHub Actions | Thu vien: requests
+AI GROUP ACTION v6.0 - MASTERMIND BRAIN & SELF-LEARNING ENGINE (PHAN 4 - HOAN THIEN)
 Modes:
-  --mode daily     : AI 4 loc nguyen lieu (Shopee Affiliate + Dong bo FULL_ANCHOR tu Telegram Storage)
-                     -> AI 1 <-> AI 3 -> Day hang doi AI 2 Pro Remix Director v5.1
+  --mode daily     : AI 4 loc nguyen lieu (Shopee + FULL_ANCHOR)
+                     -> AI 1 (Kho cau hoi khach/doi thu + Thu vien Hook Viral + Top 3 Win/Loss + Series + A/B tuan)
+                     <-> AI 3 (Phan bien bang so lieu that Top 3 Thang/Thua)
+                     -> Day hang doi AI 2 Pro Remix CapCut-Style v6
   --mode insights  : Keo Meta Insights (12H/48H/7D), phat hien Viral/Shadowban, mo khoa link an toan
-  --mode weekly    : Hop tu hoc toi Chu nhat -> Cap nhat Playbook -> Gui bao cao Tang 3 Telegram
+  --mode weekly    : Hop tu hoc toi Chu nhat v6 -> Doi chieu Insights voi The ADN thuc te cua AI 2
+                     -> Cap nhat Playbook (AI1/AI2/AI3/AI4) + Tu doi gio vang dang bai tren D1
+                     + Dong/Mo thi nghiem A/B 1 bien so/tuan -> Bao cao Tang 3 Telegram
 """
 
 import argparse
@@ -17,7 +20,7 @@ import re
 import sys
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -26,7 +29,9 @@ import requests
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_DIR = ROOT_DIR / "config"
 GRAPH_API_VERSION = "v21.0"
-CURRENT_ENGINE_TAG = "remix_v5"
+CURRENT_ENGINE_TAG = "remix_v6"
+VALID_QUEUED_ENGINE_TAGS = {"remix_v5", "remix_v6"}
+VN_TZ = timezone(timedelta(hours=7))
 
 HTTPS_SCHEME = "https" + "://"
 GEMINI_HOST = ".".join(("generativelanguage", "googleapis", "com"))
@@ -35,6 +40,16 @@ GRAPH_HOST = ".".join(("graph", "facebook", "com"))
 
 DECOR_VIDEO_PLATFORMS = {"TG_ANCHOR", "DECOR_VIDEO", "DOUYIN", "TIKTOK", "REELS", "SHOPEE_VIDEO", "PINTEREST"}
 URL_REGEX = re.compile(r"https?://\S+|www\.\S+|shopee\.vn/\S+|shp\.ee/\S+", re.IGNORECASE)
+ALLOWED_AB_VARIABLES = {
+    "HOOK_STYLE",
+    "RENDER_STYLE",
+    "TRANSITION_PACK",
+    "COLOR_PRESET",
+    "SFX_MODE",
+    "KARAOKE_SUB",
+    "POST_HOUR",
+    "VIDEO_LENGTH",
+}
 
 
 def load_json_file(path: Path) -> Dict[str, Any]:
@@ -77,6 +92,27 @@ def parse_sqlite_utc(ts: Optional[str]) -> Optional[datetime]:
     return None
 
 
+def validate_post_hours(raw_hours: Any) -> Optional[List[int]]:
+    """Chi chap nhan danh sach 2 khung gio vang hop le tu 7h den 22h VN, cach nhau >= 5 tieng."""
+    if not isinstance(raw_hours, list):
+        return None
+    cleaned: List[int] = []
+    for h in raw_hours:
+        try:
+            iv = int(h)
+        except (TypeError, ValueError):
+            continue
+        if 7 <= iv <= 22 and iv not in cleaned:
+            cleaned.append(iv)
+    cleaned.sort()
+    if len(cleaned) < 2:
+        return None
+    h1, h2 = cleaned[0], cleaned[-1]
+    if h2 - h1 < 5:
+        return None
+    return [h1, h2]
+
+
 class WorkerClient:
     def __init__(self, base_url: str, auth_secret: str):
         self.base_url = base_url.rstrip("/")
@@ -111,6 +147,9 @@ class WorkerClient:
     def patch(self, path: str, payload: dict) -> Dict[str, Any]:
         return self.request("PATCH", path, payload=payload)
 
+    def delete(self, path: str) -> Dict[str, Any]:
+        return self.request("DELETE", path)
+
     def notify(self, tier: str, message: str) -> None:
         try:
             self.post("/api/telegram/notify", {"tier": tier, "message": message})
@@ -131,10 +170,16 @@ class WorkerClient:
 
 
 class GeminiRotator:
+    """
+    Bo xoay key toi uu toc do v6:
+    - Ghi nho key/model bi 429 (cooldown 65s), 401/403 (khoa trong phien), 404 (bo qua ngay).
+    - Giam thoi gian Step 1 tu ~12 phut xuong ~1-2 phut.
+    """
+
     FALLBACK_MODELS = [
         "gemini-2.5-flash",
-        "gemini-3-flash-preview",
         "gemini-2.5-flash-lite",
+        "gemini-3-flash-preview",
         "gemini-3.1-flash-lite",
     ]
 
@@ -144,6 +189,9 @@ class GeminiRotator:
             raise ValueError("Thieu bien moi truong GEMINI_API_KEYS")
         self.cursor = random.randint(0, len(self.keys) - 1)
         self._model_cache: Dict[str, List[str]] = {}
+        self._dead_keys: set = set()
+        self._dead_models: set = set()
+        self._cooldowns: Dict[Tuple[int, str], float] = {}
 
     def _discover_models(self, api_key: str) -> List[str]:
         if api_key in self._model_cache:
@@ -152,7 +200,7 @@ class GeminiRotator:
         try:
             r = requests.get(
                 f"{base}?key={urllib.parse.quote(api_key, safe='')}&pageSize=100",
-                timeout=12,
+                timeout=8,
             )
             if r.ok:
                 skip = (
@@ -169,7 +217,7 @@ class GeminiRotator:
                         continue
                     sc = 100 if "flash" in low else (30 if "pro" in low else 0)
                     if "flash-lite" in low:
-                        sc -= 10
+                        sc -= 6
                     vm = re.search(r"gemini-(\d+)(?:\.(\d+))?", low)
                     if vm:
                         sc += int(vm.group(1)) * 25 + int(vm.group(2) or 0) * 4
@@ -178,7 +226,7 @@ class GeminiRotator:
                     if sc > 0:
                         ranked.append((sc, name))
                 ranked.sort(key=lambda x: x[0], reverse=True)
-                picked = [n for _, n in ranked[:6]]
+                picked = [n for _, n in ranked[:4]]
                 if picked:
                     self._model_cache[api_key] = picked
                     return picked
@@ -197,59 +245,81 @@ class GeminiRotator:
         user_text = json.dumps(user_payload, ensure_ascii=False)
         last_error = "Khong co phan hoi hop le tu Gemini"
 
-        for offset in range(len(self.keys)):
-            idx = (self.cursor + offset) % len(self.keys)
-            api_key = self.keys[idx]
-            discovered = self._discover_models(api_key)
-            models = ([preferred_model] if preferred_model in discovered else []) + [
-                m for m in discovered if m != preferred_model
-            ]
-            bases = [f"{HTTPS_SCHEME}{GEMINI_HOST}/v1beta/models"]
-            if api_key.startswith("AQ."):
-                bases.append(f"{HTTPS_SCHEME}{VERTEX_HOST}/v1/publishers/google/models")
+        for pass_idx in range(2):
+            now_ts = time.time()
+            tried_any = False
 
-            for base in bases:
-                key_rejected = False
-                for model in models:
-                    endpoint = f"{base}/{model}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
-                    body = {
-                        "systemInstruction": {"parts": [{"text": system_prompt}]},
-                        "contents": [{"role": "user", "parts": [{"text": user_text}]}],
-                        "generationConfig": {
-                            "temperature": temperature,
-                            "responseMimeType": "application/json",
-                        },
-                    }
-                    try:
-                        resp = requests.post(endpoint, json=body, timeout=60)
-                        if resp.status_code in (401, 403):
-                            last_error = f"HTTP {resp.status_code} (Key #{idx + 1})"
-                            key_rejected = True
-                            break
-                        if resp.status_code == 429:
-                            last_error = f"HTTP 429 (Key #{idx + 1}, {model})"
-                            time.sleep(1.2)
+            for offset in range(len(self.keys)):
+                idx = (self.cursor + offset) % len(self.keys)
+                if idx in self._dead_keys:
+                    continue
+                api_key = self.keys[idx]
+                discovered = self._discover_models(api_key)
+                models = ([preferred_model] if preferred_model in discovered else []) + [
+                    m for m in discovered if m != preferred_model
+                ]
+                bases = [f"{HTTPS_SCHEME}{GEMINI_HOST}/v1beta/models"]
+                if api_key.startswith("AQ."):
+                    bases.append(f"{HTTPS_SCHEME}{VERTEX_HOST}/v1/publishers/google/models")
+
+                for base in bases:
+                    key_rejected = False
+                    for model in models:
+                        if (base, model) in self._dead_models:
                             continue
-                        if resp.status_code == 404:
-                            last_error = f"HTTP 404 ({model})"
+                        cd_until = self._cooldowns.get((idx, model), 0.0)
+                        if pass_idx == 0 and cd_until > now_ts:
                             continue
-                        if resp.status_code >= 500:
-                            last_error = f"HTTP {resp.status_code} Gemini server"
-                            time.sleep(1.5)
-                            continue
-                        resp.raise_for_status()
-                        data = resp.json()
-                        text = data["candidates"][0]["content"]["parts"][0]["text"]
-                        parsed = safe_json_loads(text)
-                        if isinstance(parsed, dict):
-                            self.cursor = (idx + 1) % len(self.keys)
-                            return parsed
-                        last_error = f"JSON khong hop le tu {model}: {text[:180]}"
-                    except Exception as exc:
-                        last_error = str(exc)
-                        time.sleep(1)
-                if not key_rejected:
-                    break
+
+                        tried_any = True
+                        endpoint = f"{base}/{model}:generateContent?key={urllib.parse.quote(api_key, safe='')}"
+                        body = {
+                            "systemInstruction": {"parts": [{"text": system_prompt}]},
+                            "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+                            "generationConfig": {
+                                "temperature": temperature,
+                                "responseMimeType": "application/json",
+                            },
+                        }
+                        try:
+                            resp = requests.post(endpoint, json=body, timeout=42)
+                            if resp.status_code in (401, 403):
+                                last_error = f"HTTP {resp.status_code} (Key #{idx + 1})"
+                                key_rejected = True
+                                if not api_key.startswith("AQ.") or base.startswith(f"{HTTPS_SCHEME}{VERTEX_HOST}"):
+                                    self._dead_keys.add(idx)
+                                break
+                            if resp.status_code == 429:
+                                last_error = f"HTTP 429 (Key #{idx + 1}, {model})"
+                                self._cooldowns[(idx, model)] = time.time() + 65.0
+                                continue
+                            if resp.status_code == 404:
+                                last_error = f"HTTP 404 ({model})"
+                                self._dead_models.add((base, model))
+                                continue
+                            if resp.status_code >= 500:
+                                last_error = f"HTTP {resp.status_code} Gemini server"
+                                time.sleep(0.8)
+                                continue
+                            resp.raise_for_status()
+                            data = resp.json()
+                            text = data["candidates"][0]["content"]["parts"][0]["text"]
+                            parsed = safe_json_loads(text)
+                            if isinstance(parsed, dict):
+                                self.cursor = (idx + 1) % len(self.keys)
+                                return parsed
+                            last_error = f"JSON khong hop le tu {model}: {text[:180]}"
+                        except Exception as exc:
+                            last_error = str(exc)
+                            time.sleep(0.6)
+                    if not key_rejected:
+                        break
+
+            if pass_idx == 0 and not tried_any:
+                time.sleep(3.0)
+                self._cooldowns.clear()
+            elif pass_idx == 0:
+                time.sleep(2.0)
 
         raise RuntimeError(f"Toan bo Gemini API keys/models deu that bai: {last_error}")
 
@@ -383,13 +453,62 @@ class AGABrain:
         model = agent.get("model_preference", "gemini-2.5-flash")
         if mode_key:
             mode_cfg = agent["modes"][mode_key]
-            lines = global_rules + [""] + mode_cfg["system_prompt"]
-            schema = mode_cfg["output_schema"]
+            lines = list(global_rules) + [""] + list(mode_cfg["system_prompt"])
+            schema = dict(mode_cfg["output_schema"])
             temp = float(mode_cfg.get("temperature", 0.4))
         else:
-            lines = global_rules + [""] + agent["system_prompt"]
-            schema = agent["output_schema"]
+            lines = list(global_rules) + [""] + list(agent["system_prompt"])
+            schema = dict(agent["output_schema"])
             temp = float(agent.get("temperature", 0.4))
+
+        # Bo sung chi thi nang cap v6 Mastermind truc tiep (giu nguyen 100% config cu khong loi)
+        if agent_key == "ai1_content_director":
+            lines.extend([
+                "",
+                "NÂNG CẤP TRÍ KHÔN v6 (BẮT BUỘC ÁP DỤNG):",
+                "1. KHAI THÁC CÂU HỎI THẬT (audience_questions_to_hook): Ưu tiên lấy 1 thắc mắc/nỗi lo thật từ bình luận khách hàng hoặc đối thủ làm câu Hook mở đầu nếu phù hợp với sản phẩm/chủ đề đang làm. Nếu có dùng câu hỏi nào, ghi rõ ID vào trường 'used_question_id' (null nếu không dùng).",
+                "2. HỌC CÔNG THỨC VIRAL (viral_hooks_swipe_file): Tham khảo cấu trúc gây tò mò 3 giây đầu từ thư viện Hook nhiều view; nếu áp dụng công thức nào, ghi ID vào 'used_viral_hook_id' (null nếu không dùng).",
+                "3. NHÂN BẢN SERIES KÉO FOLLOW (winning_series_stats): Nếu có series đang mang lại new_follows > 0 hoặc view cao vượt trội và hợp chủ đề bài này, ưu tiên đặt cùng 'series_name' để ra tập kế tiếp.",
+                "4. ĐỐI CHIẾU TOP 3 THẮNG / 3 THUA (page_real_benchmarks): Học kiểu mở đầu và độ dài từ top_winners, tuyệt đối né các kiểu mở đầu nhạt của bottom_losers.",
+                "5. THÍ NGHIỆM A/B 1 BIẾN SỐ/TUẦN (active_weekly_experiment): Nếu is_experiment=true và có active_weekly_experiment, PHẢI thử đúng 'variant_value' và ghi rõ giả thuyết vào 'experiment_hypothesis'.",
+            ])
+            schema["used_question_id"] = "integer_or_null"
+            schema["used_viral_hook_id"] = "integer_or_null"
+
+        elif agent_key == "ai3_ops_growth" and mode_key == "critic_script":
+            lines.extend([
+                "",
+                "NÂNG CẤP PHẢN BIỆN BẰNG SỐ LIỆU THẬT v6:",
+                "- Kiểm tra 'page_real_benchmarks' (top_winners & bottom_losers của chính Fanpage, bao gồm câu Hook thực tế AI 2 đã dùng, lượt xem, tỷ lệ giữ chân 3 giây và follow mới).",
+                "- Nếu Fanpage chưa có dữ liệu (rỗng): phản biện dựa trên kiến thức chuyên môn Reels và Playbook.",
+                "- Nếu Fanpage ĐÃ có dữ liệu: chỉ rõ kịch bản AI 1 đang lặp lại điểm yếu nào của bottom_losers hoặc có học được cấu trúc thắng của top_winners không, trừ điểm nghiêm khắc nếu mở đầu nhạt như nhóm thua.",
+            ])
+
+        elif agent_key == "ai3_ops_growth" and mode_key == "weekly_reflection":
+            lines.extend([
+                "",
+                "NÂNG CẤP HỌP TỰ HỌC MASTERMIND v6 (ĐỐI CHIẾU THẺ ADN THỰC TẾ + ĐỔI GIỜ VÀNG + A/B 1 BIẾN SỐ):",
+                "1. Mỗi video trong weekly_video_performance đã được ghép kèm 'video_dna' thực tế do AI 2 dựng (actual_hook_text, actual_hook_type, render_style_code, transition_pack, color_preset, has_sfx, has_karaoke_sub, published_hour_vn, experiment_variable, experiment_variant).",
+                "2. Khi xuất 'playbook_updates', có thể nhắm đích danh target_ai = 'AI1' | 'AI2' | 'AI3' | 'AI4' | 'ALL' (VD: luật về công thức dựng CapCut/xfade/SFX/Karaoke gán cho AI2; luật về loại cảnh cần cắt gán cho AI4; luật Hook/Series gán cho AI1).",
+                "3. TỐI ƯU LỊCH ĐĂNG ĐỘNG (recommended_post_hours_vn): Dựa vào 'hour_stats' và 'current_post_hours_vn', nếu đủ dữ liệu cho thấy khung giờ khác hiệu quả hơn rõ rệt, đề xuất mảng đúng 2 số nguyên giờ VN từ 7 đến 22 cách nhau >= 5 tiếng (VD: [11, 20] hoặc [12, 21]); nếu chưa đủ dữ liệu thì trả về null để giữ nguyên.",
+                "4. THÍ NGHIỆM A/B 1 BIẾN SỐ/TUẦN:",
+                "   - Đánh giá thí nghiệm đang chạy (nếu có trong active_weekly_experiment) ở trường 'previous_experiment_verdict' (status='CLOSED' nếu đã đủ mẫu đối chiếu thắng/thua, hoặc 'KEEP_RUNNING' nếu cần thêm 1 tuần).",
+                "   - Đề xuất ĐÚNG 1 biến số tập trung cho tuần tới ở 'next_week_ab_experiment' với variable_name thuộc {HOOK_STYLE, RENDER_STYLE, TRANSITION_PACK, COLOR_PRESET, SFX_MODE, KARAOKE_SUB, POST_HOUR, VIDEO_LENGTH}.",
+            ])
+            schema["recommended_post_hours_vn"] = [11, 20]
+            schema["previous_experiment_verdict"] = {
+                "experiment_id": "integer_or_null",
+                "status": "CLOSED|KEEP_RUNNING",
+                "winner_value": "string",
+                "result_summary": "string",
+            }
+            schema["next_week_ab_experiment"] = {
+                "variable_name": "HOOK_STYLE|RENDER_STYLE|TRANSITION_PACK|COLOR_PRESET|SFX_MODE|KARAOKE_SUB|POST_HOUR|VIDEO_LENGTH",
+                "hypothesis": "1 câu giả thuyết đo lường được",
+                "control_value": "giá trị đối chứng hiện tại",
+                "variant_value": "giá trị thử nghiệm mới",
+                "target_ai": "AI1|AI2|AI3|ALL",
+            }
 
         lines.append("\nOUTPUT JSON SCHEMA BẮT BUỘC:")
         lines.append(json.dumps(schema, ensure_ascii=False))
@@ -408,6 +527,117 @@ class AGABrain:
             for r in res.get("data", [])
         ]
 
+    def fetch_v6_intelligence_bundle(self) -> Dict[str, Any]:
+        """Tai toan bo du lieu tri khon v6 tu D1 cho AI 1 & AI 3 trong 1 luot."""
+        bundle: Dict[str, Any] = {
+            "niche_group": "HOME_DECOR",
+            "v6_config": {},
+            "audience_questions": [],
+            "page_question_count": 0,
+            "competitor_question_count": 0,
+            "viral_hooks": [],
+            "top_winners": [],
+            "bottom_losers": [],
+            "series_stats": [],
+            "hour_stats": [],
+            "active_experiment": None,
+        }
+        try:
+            cfg = (self.worker.get("/api/v6/config", params={"page_id": self.page_id}).get("data")) or {}
+            bundle["v6_config"] = cfg
+            if cfg.get("niche_group"):
+                bundle["niche_group"] = str(cfg["niche_group"]).upper()
+        except Exception as exc:
+            print(f"[WARN] Khong tai duoc /api/v6/config: {exc}")
+
+        niche = bundle["niche_group"]
+
+        try:
+            q_res = self.worker.get(
+                "/api/v6/questions",
+                params={"niche_group": niche, "smart_mix": "1", "limit": 10},
+            )
+            bundle["page_question_count"] = int(q_res.get("page_question_count") or 0)
+            bundle["competitor_question_count"] = int(q_res.get("competitor_question_count") or 0)
+            bundle["audience_questions"] = [
+                {
+                    "id": q.get("id"),
+                    "source_type": q.get("source_type"),
+                    "category": q.get("category"),
+                    "pain_point_tag": q.get("pain_point_tag"),
+                    "question_text": q.get("question_text"),
+                    "likes": q.get("engagement_likes") or 0,
+                }
+                for q in (q_res.get("data") or [])
+            ]
+        except Exception as exc:
+            print(f"[WARN] Khong tai duoc /api/v6/questions: {exc}")
+
+        try:
+            vh_res = self.worker.get("/api/v6/viral-hooks", params={"niche_group": niche, "limit": 8})
+            bundle["viral_hooks"] = [
+                {
+                    "id": h.get("id"),
+                    "category": h.get("category"),
+                    "hook_text": h.get("hook_text"),
+                    "hook_formula": h.get("hook_formula"),
+                    "hook_visual_pattern": h.get("hook_visual_pattern"),
+                    "story_structure": h.get("story_structure"),
+                    "viral_score": h.get("viral_score"),
+                    "views_count": h.get("views_count") or 0,
+                }
+                for h in (vh_res.get("data") or [])
+            ]
+        except Exception as exc:
+            print(f"[WARN] Khong tai duoc /api/v6/viral-hooks: {exc}")
+
+        try:
+            tb = self.worker.get("/api/v6/top-bottom", params={"page_id": self.page_id, "days": 30, "limit": 3})
+            bundle["top_winners"] = [
+                {
+                    "title": w.get("title_internal") or "",
+                    "content_type": w.get("content_type") or "",
+                    "series_name": w.get("series_name") or "",
+                    "actual_hook": w.get("actual_hook_text") or "",
+                    "hook_type": w.get("actual_hook_type") or w.get("hook_type") or "",
+                    "render_style_code": w.get("render_style_code") or "standard_v5",
+                    "duration_sec": w.get("duration_sec") or 0,
+                    "published_hour_vn": w.get("published_hour_vn"),
+                    "views_total": w.get("views_total") or 0,
+                    "retention_3s_pct": w.get("retention_3s_pct") or 0,
+                    "completion_rate_pct": w.get("completion_rate_pct") or 0,
+                    "non_follower_reach_pct": w.get("non_follower_reach_pct") or 0,
+                    "new_follows": w.get("new_follows") or 0,
+                }
+                for w in (tb.get("top_winners") or [])
+            ]
+            bundle["bottom_losers"] = [
+                {
+                    "title": l.get("title_internal") or "",
+                    "content_type": l.get("content_type") or "",
+                    "actual_hook": l.get("actual_hook_text") or "",
+                    "hook_type": l.get("actual_hook_type") or l.get("hook_type") or "",
+                    "render_style_code": l.get("render_style_code") or "standard_v5",
+                    "views_total": l.get("views_total") or 0,
+                    "retention_3s_pct": l.get("retention_3s_pct") or 0,
+                    "completion_rate_pct": l.get("completion_rate_pct") or 0,
+                }
+                for l in (tb.get("bottom_losers") or [])
+            ]
+            bundle["series_stats"] = (tb.get("series_stats") or [])[:6]
+            bundle["hour_stats"] = tb.get("hour_stats") or []
+        except Exception as exc:
+            print(f"[WARN] Khong tai duoc /api/v6/top-bottom: {exc}")
+
+        try:
+            exps = self.worker.get("/api/v6/experiments", params={"page_id": self.page_id, "status": "ACTIVE", "limit": 1}).get("data") or []
+            if exps:
+                bundle["active_experiment"] = exps[0]
+        except Exception as exc:
+            print(f"[WARN] Khong tai duoc /api/v6/experiments: {exc}")
+
+        return bundle
+
     def sync_page_followers(self, page_state: Dict[str, Any]) -> Dict[str, Any]:
         followers = self.meta.get_page_followers()
         if followers is None:
@@ -423,11 +653,6 @@ class AGABrain:
         return page_state
 
     def _sync_full_anchors_to_briefs(self, limit: int = 8) -> int:
-        """
-        Dong bo cac video FULL_ANCHOR xuat sac tu kho aga_moment_bank (Telegram Storage)
-        sang aga_market_briefs (status=BRIEFED, content_type=KEO_FOLLOW) de AI 1 & AI 2 dung ngay.
-        LUU Y: Luon de shopee_url="" de AGA Affiliate Auto-Bridge KHONG bao gio nham voi san pham Shopee.
-        """
         try:
             res = self.worker.get(
                 "/api/moments",
@@ -497,7 +722,7 @@ class AGABrain:
                             ],
                             "ai4_angle_brief": json.dumps(
                                 {
-                                    "angle": f"Video chủ đạo chất lượng cao từ Telegram Storage (Moment #{mid}, {score}/10): {desc}. AI 2 Pro Remix v5 sẽ xem trực tiếp và kết hợp thêm khoảnh khắc Hook/Vibe khớp tông.",
+                                    "angle": f"Video chủ đạo chất lượng cao từ Telegram Storage (Moment #{mid}, {score}/10): {desc}. AI 2 Pro Remix v6 sẽ xem trực tiếp và chọn hiệu ứng CapCut-Style tối ưu.",
                                     "visual_selling_points": [desc[:120]],
                                     "is_decor_video": True,
                                     "anchor_moment_id": mid,
@@ -514,7 +739,7 @@ class AGABrain:
         return synced
 
     def run_daily(self) -> None:
-        print("=== [AGA BRAIN • PRO REMIX v5.1] BAT DAU CHU TRINH DAILY ===")
+        print("=== [AGA BRAIN • MASTERMIND v6.0] BAT DAU CHU TRINH DAILY ===")
         page_res = self.worker.get("/api/page-state", params={"page_id": self.page_id})
         page_state = page_res.get("data")
         if not page_state:
@@ -555,11 +780,11 @@ class AGABrain:
         raw_queued = self.worker.get("/api/video-jobs", params={"status": "QUEUED", "page_id": self.page_id, "limit": 20}).get("data", [])
         queued_jobs = []
         for qj in raw_queued:
-            if str(qj.get("tts_engine") or "") != CURRENT_ENGINE_TAG:
+            if str(qj.get("tts_engine") or "") not in VALID_QUEUED_ENGINE_TAGS:
                 jid_old = qj["id"]
-                print(f"[UPGRADE V5] Huy Job nhap cu #{jid_old} ({qj.get('tts_engine')}) de chay luong Pro Remix v5.")
+                print(f"[UPGRADE V6] Huy Job nhap cu #{jid_old} ({qj.get('tts_engine')}) de chay luong Pro Remix v6.")
                 try:
-                    self.worker.patch(f"/api/video-jobs/{jid_old}", {"status": "FAILED", "error_message": "Archived by Pro Remix v5 upgrade"})
+                    self.worker.patch(f"/api/video-jobs/{jid_old}", {"status": "FAILED", "error_message": "Archived by v6 upgrade"})
                 except Exception as exc:
                     print(f"  [WARN] Khong huy duoc Job cu #{jid_old}: {exc}")
             else:
@@ -574,17 +799,26 @@ class AGABrain:
             print("[OK] Da du kich ban trong hang doi cho hom nay.")
             return
 
-        recent_scripts = self.worker.get("/api/scripts", params={"page_id": self.page_id, "limit": 10}).get("data", [])
+        v6_bundle = self.fetch_v6_intelligence_bundle()
+        exp_lbl = v6_bundle["active_experiment"]["variable_name"] if v6_bundle.get("active_experiment") else "Khong co"
+        print(
+            f"[V6 INTELLIGENCE] Niche={v6_bundle['niche_group']} | "
+            f"Cau hoi={len(v6_bundle['audience_questions'])} (Page={v6_bundle['page_question_count']}, DoiThu={v6_bundle['competitor_question_count']}) | "
+            f"ViralHooks={len(v6_bundle['viral_hooks'])} | TopWin={len(v6_bundle['top_winners'])} | "
+            f"BotLoss={len(v6_bundle['bottom_losers'])} | Series={len(v6_bundle['series_stats'])} | A/B={exp_lbl}"
+        )
+
+        recent_scripts = self.worker.get("/api/scripts", params={"page_id": self.page_id, "limit": 20}).get("data", [])
         created_count = 0
         for slot_idx in range(slots_to_create):
             desired_type = self._pick_next_content_type(recent_scripts, stage_cfg)
             is_experiment = ((len(recent_scripts) + slot_idx + 1) % 5 == 0)
-            ok = self._produce_one_script_with_critic(page_state, desired_type, is_experiment)
+            ok = self._produce_one_script_with_critic(page_state, desired_type, is_experiment, v6_bundle)
             if ok:
                 created_count += 1
                 recent_scripts.append({"content_type": desired_type})
 
-        print(f"=== [AGA BRAIN] HOAN TAT DAILY: DA DUYET {created_count}/{slots_to_create} KICH BAN MOI ===")
+        print(f"=== [AGA BRAIN v6.0] HOAN TAT DAILY: DA DUYET {created_count}/{slots_to_create} KICH BAN MOI ===")
 
     def _run_ai4_batch(self, limit: int = 8) -> None:
         raw_briefs = self.worker.get("/api/briefs", params={"status": "RAW", "limit": limit}).get("data", [])
@@ -674,8 +908,9 @@ class AGABrain:
         target_aff_ratio = float(stage_cfg["ratio_affiliate_pct"]) / 100.0
         if not recent_scripts:
             return "KEO_FOLLOW"
-        aff_count = sum(1 for s in recent_scripts if s.get("content_type") == "AFFILIATE")
-        current_aff_ratio = aff_count / max(1, len(recent_scripts))
+        window = recent_scripts[-10:]
+        aff_count = sum(1 for s in window if s.get("content_type") == "AFFILIATE")
+        current_aff_ratio = aff_count / max(1, len(window))
         return "AFFILIATE" if current_aff_ratio < target_aff_ratio else "KEO_FOLLOW"
 
     def _select_brief(self, desired_type: str) -> Optional[Dict[str, Any]]:
@@ -718,7 +953,33 @@ class AGABrain:
             return items_any[0]
         return None
 
-    def _produce_one_script_with_critic(self, page_state: Dict[str, Any], desired_type: str, is_experiment: bool) -> bool:
+    def _mark_v6_inspirations_used(self, script_data: Dict[str, Any], v6_bundle: Dict[str, Any]) -> None:
+        valid_q_ids = {int(q["id"]) for q in (v6_bundle.get("audience_questions") or []) if q.get("id")}
+        valid_h_ids = {int(h["id"]) for h in (v6_bundle.get("viral_hooks") or []) if h.get("id")}
+
+        uq = script_data.get("used_question_id")
+        if uq is not None and str(uq).isdigit() and int(uq) in valid_q_ids:
+            try:
+                self.worker.post(f"/api/v6/questions/{int(uq)}/mark-used", {})
+                print(f"  -> [V6 QUESTION USED] Danh dau da dung cau hoi #{int(uq)}.")
+            except Exception as exc:
+                print(f"  -> [WARN] Khong mark-used cau hoi #{uq}: {exc}")
+
+        uh = script_data.get("used_viral_hook_id")
+        if uh is not None and str(uh).isdigit() and int(uh) in valid_h_ids:
+            try:
+                self.worker.post(f"/api/v6/viral-hooks/{int(uh)}/mark-used", {})
+                print(f"  -> [V6 HOOK USED] Danh dau da dung Viral Hook #{int(uh)}.")
+            except Exception as exc:
+                print(f"  -> [WARN] Khong mark-used Viral Hook #{uh}: {exc}")
+
+    def _produce_one_script_with_critic(
+        self,
+        page_state: Dict[str, Any],
+        desired_type: str,
+        is_experiment: bool,
+        v6_bundle: Dict[str, Any],
+    ) -> bool:
         brief = self._select_brief(desired_type)
         if not brief:
             print("[WARN] Het Brief o trang thai BRIEFED de viet kich ban.")
@@ -728,13 +989,18 @@ class AGABrain:
         brief_id = brief["id"]
         src_plat = str(brief.get("source_platform") or "SHOPEE").upper()
         effective_type = "KEO_FOLLOW" if src_plat in DECOR_VIDEO_PLATFORMS else desired_type
-        print(f"[AI 1] Bat dau lap de cuong ({effective_type}, nguon={src_plat}) tu Brief #{brief_id}: {brief['product_name']}")
+        print(f"[AI 1 v6] Bat dau lap de cuong ({effective_type}, nguon={src_plat}, exp={is_experiment}) tu Brief #{brief_id}: {brief['product_name']}")
 
         sys_ai1, temp_ai1, model_ai1 = self.build_system_prompt("ai1_content_director")
         sys_ai3, temp_ai3, model_ai3 = self.build_system_prompt("ai3_ops_growth", mode_key="critic_script")
         playbook_ai1 = self.get_active_playbook("AI1")
         playbook_ai3 = self.get_active_playbook("AI3")
         max_revisions = int(self.seed["operations_guardrails"]["max_veto_revisions_before_escalate"])
+
+        benchmarks = {
+            "top_winners": v6_bundle.get("top_winners") or [],
+            "bottom_losers": v6_bundle.get("bottom_losers") or [],
+        }
 
         critic_feedback = None
         last_script_data = None
@@ -752,9 +1018,14 @@ class AGABrain:
                     "required_content_type": effective_type,
                     "is_experiment": is_experiment,
                     "revision_round": rev,
-                    "remix_v5_note": "AI 2 Pro Remix Director v5 sẽ xem video gốc + chọn thêm khoảnh khắc đắt giá từ Telegram Moment Bank rồi chốt lời thoại khớp 100% hình ảnh.",
+                    "remix_v6_note": "AI 2 Pro Remix CapCut-Style v6 sẽ xem trực tiếp video gốc + Moment Bank + Playbook để chốt lời thoại khớp 100% hình và chọn hiệu ứng dựng.",
                 },
                 "active_playbook_rules": playbook_ai1,
+                "active_weekly_experiment": v6_bundle.get("active_experiment"),
+                "page_real_benchmarks": benchmarks,
+                "winning_series_stats": v6_bundle.get("series_stats") or [],
+                "audience_questions_to_hook": v6_bundle.get("audience_questions") or [],
+                "viral_hooks_swipe_file": v6_bundle.get("viral_hooks") or [],
                 "market_brief": {
                     "product_name": brief.get("product_name"),
                     "category": brief.get("category"),
@@ -794,6 +1065,8 @@ class AGABrain:
                 "growth_stage": page_state.get("growth_stage"),
                 "required_content_type": effective_type,
                 "active_playbook_rules": playbook_ai3,
+                "page_real_benchmarks": benchmarks,
+                "active_weekly_experiment": v6_bundle.get("active_experiment"),
                 "caption_contained_url_before_strip": caption_has_link,
                 "code_word_count_warnings": long_scenes,
                 "candidate_script": script_data,
@@ -807,7 +1080,7 @@ class AGABrain:
                 c_decision = "REVISE"
             safety_ok = bool(critic_data.get("safety_check_passed", False)) and not caption_has_link
             print(
-                f"  -> [Vong {rev}/{max_revisions}] AI 3 cham: {c_decision} | "
+                f"  -> [Vong {rev}/{max_revisions}] AI 3 v6 cham: {c_decision} | "
                 f"Diem: {c_score}/10 | An toan: {safety_ok} | Canh >11 tu: {len(long_scenes)}"
             )
 
@@ -817,7 +1090,8 @@ class AGABrain:
 
             if c_decision == "PASS" and safety_ok and c_score >= 8.5:
                 saved = self._save_script_and_enqueue_job(brief, script_data, critic_data, effective_type, rev, status="APPROVED")
-                print(f"  -> [APPROVED] Da luu Script #{saved['script_id']} va tao Video Job #{saved['job_id']} (QUEUED • Pro Remix v5).")
+                self._mark_v6_inspirations_used(script_data, v6_bundle)
+                print(f"  -> [APPROVED] Da luu Script #{saved['script_id']} va tao Video Job #{saved['job_id']} (QUEUED • Pro Remix v6).")
                 return True
 
             if c_decision == "VETO":
@@ -836,9 +1110,10 @@ class AGABrain:
         if best_safe is not None and best_safe[0] >= 8.0:
             b_score, b_rev, b_script, b_critic = best_safe
             saved = self._save_script_and_enqueue_job(brief, b_script, b_critic, effective_type, b_rev, status="APPROVED")
+            self._mark_v6_inspirations_used(b_script, v6_bundle)
             print(
                 f"  -> [APPROVED • BEST DRAFT {b_score}/10 sau {max_revisions} vong] "
-                f"Da luu Script #{saved['script_id']} va tao Video Job #{saved['job_id']} (QUEUED • Pro Remix v5)."
+                f"Da luu Script #{saved['script_id']} va tao Video Job #{saved['job_id']} (QUEUED • Pro Remix v6)."
             )
             return True
 
@@ -924,7 +1199,7 @@ class AGABrain:
         return {"script_id": script_id, "job_id": int(job_res["id"])}
 
     def run_insights_sync(self) -> None:
-        print("=== [AGA BRAIN] DONG BO META INSIGHTS ===")
+        print("=== [AGA BRAIN v6] DONG BO META INSIGHTS ===")
         page_state = self.worker.get("/api/page-state", params={"page_id": self.page_id}).get("data") or {}
         page_state = self.sync_page_followers(page_state)
         stage_num = int(page_state.get("growth_stage", 1))
@@ -1007,30 +1282,43 @@ class AGABrain:
                 "consecutive_zero_reach": zero_reach_streak,
             })
 
-        print(f"=== [AGA BRAIN] DA DONG BO {synced} VIDEO INSIGHTS ===")
+        print(f"=== [AGA BRAIN v6] DA DONG BO {synced} VIDEO INSIGHTS ===")
 
-    def run_weekly_reflection(self) -> None:
-        print("=== [AGA BRAIN] BAT DAU PHIEN HOP TU HOC TUAN ===")
-        self.run_insights_sync()
+    def run_weekly_reflection(self, dry_run: bool = False) -> Dict[str, Any]:
+        print(f"=== [AGA BRAIN v6.0] BAT DAU PHIEN HOP TU HOC TUAN (dry_run={dry_run}) ===")
+        if not dry_run:
+            self.run_insights_sync()
 
         page_state = self.worker.get("/api/page-state", params={"page_id": self.page_id}).get("data") or {}
         perf_logs = self.worker.get("/api/performance", params={"page_id": self.page_id, "days": 7}).get("data", [])
         playbook_all = self.get_active_playbook("ALL")
+        v6_bundle = self.fetch_v6_intelligence_bundle()
+        v6_cfg = v6_bundle.get("v6_config") or {}
+        cur_hours = safe_json_loads(v6_cfg.get("preferred_post_hours_json"), [11, 20]) or [11, 20]
+
+        dna_rows = self.worker.get("/api/v6/video-dna", params={"page_id": self.page_id, "limit": 30}).get("data", [])
+        dna_by_job = {int(d["video_job_id"]): d for d in dna_rows if d.get("video_job_id") is not None}
 
         if not perf_logs:
-            self.worker.notify(
-                "WEEKLY",
-                f"📅 TỔNG KẾT TUẦN — {page_state.get('page_name', 'Trang Trí Nhà Đẹp')}\n"
+            msg_empty = (
+                f"📅 TỔNG KẾT TUẦN v6 — {page_state.get('page_name', 'Trang Trí Nhà Đẹp')}\n"
                 "• Tuần này chưa có dữ liệu video đã đăng để rút kinh nghiệm.\n"
-                "• Hệ thống giữ nguyên 100% Playbook hiện tại."
+                f"• Giữ nguyên Playbook & lịch giờ vàng {cur_hours}h VN."
             )
-            return
+            print(msg_empty)
+            if not dry_run:
+                self.worker.notify("WEEKLY", msg_empty)
+            return {"ok": True, "unique_videos": 0, "dry_run": dry_run}
 
         latest_by_video: Dict[str, Dict[str, Any]] = {}
         for row in perf_logs:
             vid = row["fb_video_id"]
             if vid not in latest_by_video:
-                latest_by_video[vid] = row
+                merged = dict(row)
+                jid = row.get("video_job_id")
+                if jid is not None and int(jid) in dna_by_job:
+                    merged["video_dna"] = dna_by_job[int(jid)]
+                latest_by_video[vid] = merged
         weekly_videos = list(latest_by_video.values())
 
         sys_prompt, temp, model = self.build_system_prompt("ai3_ops_growth", mode_key="weekly_reflection")
@@ -1041,6 +1329,12 @@ class AGABrain:
                 "growth_stage": page_state.get("growth_stage"),
                 "recommendable_status": page_state.get("recommendable_status"),
             },
+            "current_post_hours_vn": cur_hours,
+            "hour_stats": v6_bundle.get("hour_stats") or [],
+            "series_stats": v6_bundle.get("series_stats") or [],
+            "top_winners_30d": v6_bundle.get("top_winners") or [],
+            "bottom_losers_30d": v6_bundle.get("bottom_losers") or [],
+            "active_weekly_experiment": v6_bundle.get("active_experiment"),
             "total_unique_videos_this_week": len(weekly_videos),
             "active_playbook_rules": playbook_all,
             "weekly_video_performance": weekly_videos,
@@ -1049,15 +1343,84 @@ class AGABrain:
         report = self.gemini.call_json(sys_prompt, payload, temperature=temp, preferred_model=model)
         updates = report.get("playbook_updates") or []
         applied_info = "Chưa thay đổi luật (giữ nguyên để tích lũy thêm dữ liệu)."
-        if len(weekly_videos) >= 4 and updates:
-            apply_res = self.worker.post("/api/playbook/apply", {"updates": updates})
-            applied_list = apply_res.get("applied", [])
-            if applied_list:
-                applied_info = ", ".join(f"{x['action']} {x['rule_code']}" for x in applied_list)
-        elif updates:
-            applied_info = f"Có {len(updates)} đề xuất nhưng chưa áp dụng vì tuần mới có {len(weekly_videos)} video (cần >= 4)."
+        schedule_info = f"Giữ nguyên {cur_hours}h VN."
+        ab_info = "Giữ nguyên cấu hình thử nghiệm."
 
-        if report.get("shadowban_warning"):
+        # 1. Ap dung Playbook (chi tu dong sua khi du >= 4 video/tuan)
+        if len(weekly_videos) >= 4 and updates:
+            if not dry_run:
+                apply_res = self.worker.post("/api/playbook/apply", {"updates": updates})
+                applied_list = apply_res.get("applied", [])
+                if applied_list:
+                    applied_info = ", ".join(f"{x['action']} {x['rule_code']}" for x in applied_list)
+            else:
+                applied_info = f"[DRY-RUN] Sẽ áp dụng {len(updates)} luật Playbook."
+        elif updates:
+            applied_info = f"Có {len(updates)} đề xuất nhưng giữ nguyên vì tuần mới có {len(weekly_videos)} video (cần >= 4)."
+
+        # 2. Tu dong cap nhat gio vang dang bai tren D1 (khi du >= 4 video & hop le)
+        rec_hours = validate_post_hours(report.get("recommended_post_hours_vn"))
+        if rec_hours and rec_hours != sorted([int(x) for x in cur_hours]):
+            if len(weekly_videos) >= 4:
+                if not dry_run:
+                    self.worker.patch("/api/v6/config", {
+                        "page_id": self.page_id,
+                        "preferred_post_hours": rec_hours,
+                    })
+                    schedule_info = f"Đã tự đổi sang {rec_hours}h VN (cũ: {cur_hours}h)."
+                else:
+                    schedule_info = f"[DRY-RUN] Đề xuất đổi từ {cur_hours}h sang {rec_hours}h VN."
+            else:
+                schedule_info = f"Đề xuất {rec_hours}h VN nhưng tạm giữ {cur_hours}h vì mới có {len(weekly_videos)} video (< 4)."
+
+        # 3. Dong/Mo Thi nghiem A/B 1 bien so/tuan
+        prev_exp = v6_bundle.get("active_experiment")
+        prev_verdict = report.get("previous_experiment_verdict") or {}
+        next_exp = report.get("next_week_ab_experiment") or {}
+        should_open_new = prev_exp is None
+
+        if prev_exp and str(prev_verdict.get("status") or "").upper() == "CLOSED":
+            should_open_new = True
+            if not dry_run:
+                self.worker.patch(f"/api/v6/experiments/{int(prev_exp['id'])}", {
+                    "status": "CLOSED",
+                    "winner_value": str(prev_verdict.get("winner_value") or "")[:200],
+                    "result_summary": str(prev_verdict.get("result_summary") or "")[:300],
+                })
+            ab_info = f"Chốt A/B cũ ({prev_exp['variable_name']} -> thắng: {prev_verdict.get('winner_value', 'N/A')})."
+
+        if should_open_new and next_exp.get("variable_name") and next_exp.get("hypothesis"):
+            vname = str(next_exp.get("variable_name") or "HOOK_STYLE").upper()
+            if vname not in ALLOWED_AB_VARIABLES:
+                vname = "HOOK_STYLE"
+            ctrl_v = str(next_exp.get("control_value") or "Chuẩn hiện tại").strip()[:200]
+            var_v = str(next_exp.get("variant_value") or "Biến thể mới").strip()[:200]
+            hyp_v = str(next_exp.get("hypothesis") or "").strip()[:380]
+            tgt_ai = str(next_exp.get("target_ai") or "ALL").upper()
+            if tgt_ai not in ("AI1", "AI2", "AI3", "AI4", "ALL"):
+                tgt_ai = "ALL"
+
+            if not dry_run:
+                week_lbl = datetime.now(VN_TZ).strftime("%Y-W%W")
+                self.worker.post("/api/v6/experiments", {
+                    "page_id": self.page_id,
+                    "niche_group": v6_bundle.get("niche_group") or "HOME_DECOR",
+                    "week_label": week_lbl,
+                    "variable_name": vname,
+                    "hypothesis": hyp_v,
+                    "control_value": ctrl_v,
+                    "variant_value": var_v,
+                    "target_ai": tgt_ai,
+                    "close_previous": True,
+                    "set_as_active": True,
+                })
+                ab_info = f"Mở A/B tuần mới [{vname}] ({ctrl_v} vs {var_v}) — {hyp_v}"
+            else:
+                ab_info = f"[DRY-RUN] Sẽ mở A/B [{vname}] ({ctrl_v} vs {var_v}) — {hyp_v}"
+        elif prev_exp and not should_open_new:
+            ab_info = f"Tiếp tục chạy A/B [{prev_exp['variable_name']}]: {prev_exp['control_value']} vs {prev_exp['variant_value']}"
+
+        if report.get("shadowban_warning") and not dry_run:
             self.worker.enqueue_ai5_task(
                 "CHECK_PAGE_HEALTH",
                 "AI3",
@@ -1066,20 +1429,24 @@ class AGABrain:
                 dedupe=True,
             )
 
-        summary_text = report.get("week_summary_telegram") or "Đã hoàn tất phân tích dữ liệu tuần."
-        exp_next = report.get("next_week_20pct_experiment") or "Tiếp tục thử nghiệm góc Before-After mới."
+        summary_text = report.get("week_summary_telegram") or "Đã hoàn tất phân tích dữ liệu tuần v6."
         msg = (
             f"{summary_text}\n\n"
-            f"🧠 Cập nhật Playbook: {applied_info}\n"
-            f"🧪 Thử nghiệm 20% tuần tới: {exp_next}"
+            f"🧠 Cập nhật Playbook (AI1–AI4): {applied_info}\n"
+            f"🕒 Lịch giờ vàng (AI 3): {schedule_info}\n"
+            f"🧪 Thí nghiệm A/B 1 biến số: {ab_info}"
         )
-        self.worker.notify("WEEKLY", msg)
-        print("=== [AGA BRAIN] HOAN TAT HOP TU HOC TUAN ===")
+        print("\n" + msg)
+        if not dry_run:
+            self.worker.notify("WEEKLY", msg)
+        print("=== [AGA BRAIN v6.0] HOAN TAT HOP TU HOC TUAN ===")
+        return {"ok": True, "unique_videos": len(weekly_videos), "schedule_info": schedule_info, "ab_info": ab_info}
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="AI Group Action - Brain & Self-Learning Engine (v5.1)")
+    parser = argparse.ArgumentParser(description="AI Group Action - Mastermind Brain & Self-Learning Engine (v6.0)")
     parser.add_argument("--mode", choices=["daily", "insights", "weekly"], required=True)
+    parser.add_argument("--dry-run", action="store_true", help="Chay thu weekly reflection khong ghi D1/Telegram")
     args = parser.parse_args()
 
     worker_url = os.environ.get("AGA_WORKER_URL", "").strip()
@@ -1109,11 +1476,12 @@ def main() -> None:
         elif args.mode == "insights":
             brain.run_insights_sync()
         elif args.mode == "weekly":
-            brain.run_weekly_reflection()
+            brain.run_weekly_reflection(dry_run=args.dry_run)
     except Exception as exc:
         err_msg = f"❌ Lỗi hệ thống ở aga_brain.py (--mode {args.mode}): {exc}"
         print(err_msg)
-        worker.notify("URGENT", err_msg)
+        if not args.dry_run:
+            worker.notify("URGENT", err_msg)
         sys.exit(1)
     finally:
         worker.session.close()
