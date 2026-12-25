@@ -1,0 +1,164 @@
+name: "AGA v6 (Part 3) - Test Gate AI 2 CapCut Effects & Self-Learning"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test_gate_v6_part3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Setup Python 3.11"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: "Ensure FFmpeg & Python Dependencies"
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            export NEEDRESTART_MODE=a
+            sudo -E apt-get update -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=15 -o Acquire::Retries=2
+            sudo -E apt-get install -y --no-install-recommends ffmpeg
+          fi
+          python -m pip install --no-cache-dir --timeout 30 requests Pillow edge-tts gTTS
+
+      - name: "Run 6-Point Live Test Gate (v6 Part 3)"
+        env:
+          AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
+          AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - << 'EOF_V6P3'
+          import ast
+          import os
+          import pathlib
+          import py_compile
+          import sys
+          import tempfile
+
+          sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
+
+          # TEST 1: Cu phap & URL sach
+          src = pathlib.Path("scripts/aga_editor.py").read_text(encoding="utf-8")
+          assert ("](" + "http") not in src, "aga_editor.py bi dinh link Markdown!"
+          ast.parse(src)
+          py_compile.compile("scripts/aga_editor.py", doraise=True)
+          print("[TEST 1/6] AST, py_compile & URL sach cho scripts/aga_editor.py: PASS.")
+
+          # TEST 2: Live import & kiem tra du bo Preset CapCut-Style v6
+          import aga_editor as ed
+          assert len(ed.COLOR_PRESETS) == 4
+          assert len(ed.TRANSITION_PACKS) == 5
+          assert len(ed.STYLE_PACKS) == 5
+          assert hasattr(ed, "fetch_ai2_learning_context")
+          assert hasattr(ed, "generate_sfx_track")
+          assert hasattr(ed, "create_karaoke_sub_png")
+          print("[TEST 2/6] Live import & xac nhan 4 Color Presets, 5 Transition Packs, 5 Style Packs: PASS.")
+
+          # TEST 3: Live doc Playbook AI2 + Top3 + A/B Experiment tu D1
+          worker = ed.WorkerClient(os.environ["AGA_WORKER_URL"], os.environ["AGA_AUTH_SECRET"])
+          page_id = os.environ["META_PAGE_ID"]
+          try:
+              lctx = ed.fetch_ai2_learning_context(worker, page_id)
+              assert lctx["niche_group"]
+              assert isinstance(lctx["playbook_rules"], list)
+              print(
+                  f"[TEST 3/6] Live doc ngu canh tu hoc AI2 (Niche={lctx['niche_group']}, "
+                  f"Playbook={len(lctx['playbook_rules'])} luat, TopWin={len(lctx['top_winners'])}): PASS."
+              )
+
+              # TEST 4: Live FFmpeg Render Full Pipeline (Split Before-After + xfade + SFX + BGM + Karaoke Sub)
+              with tempfile.TemporaryDirectory(prefix="aga_v6p3_test_") as td:
+                  wdir = pathlib.Path(td)
+                  clip_a = wdir / "clip_a.mp4"
+                  clip_b = wdir / "clip_b.mp4"
+                  clip_c = wdir / "clip_c.mp4"
+                  for p, col in ((clip_a, "0x3b2f2f"), (clip_b, "0x4a6b5d"), (clip_c, "0xc49a6c")):
+                      ed.run_cmd([
+                          "ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={col}:s=720x1280:r=30:d=4.0",
+                          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(p)
+                      ])
+
+                  vo_wav = wdir / "vo_test.wav"
+                  ed.run_cmd([
+                      "ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=7.5",
+                      "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(vo_wav)
+                  ])
+
+                  clips = [
+                      {"clip_id": "anchor_01", "clip_role": "ANCHOR", "path": str(clip_a), "duration_sec": 4.0},
+                      {"clip_id": "anchor_02", "clip_role": "ANCHOR", "path": str(clip_b), "duration_sec": 4.0},
+                      {"clip_id": "anchor_03", "clip_role": "ANCHOR", "path": str(clip_c), "duration_sec": 4.0},
+                  ]
+                  ts = [
+                      {"scene_index": 1, "clip_id": "anchor_02", "split_clip_id": "anchor_01", "visual_start_sec": 0.0, "visual_end_sec": 2.5, "motion_effect": "zoom_in_slow", "start_sec": 0.0, "speech_end_sec": 2.3, "end_sec": 2.5, "slot_dur_sec": 2.5, "text": "Phòng trọ nhỏ thử đổi góc gương này", "on_screen_text": "Hack phòng nhỏ"},
+                      {"scene_index": 2, "clip_id": "anchor_02", "split_clip_id": None, "visual_start_sec": 0.0, "visual_end_sec": 2.5, "motion_effect": "pan_gentle", "start_sec": 2.5, "speech_end_sec": 4.8, "end_sec": 5.0, "slot_dur_sec": 2.5, "text": "Ánh sáng phản chiếu rộng thoáng hẳn ra", "on_screen_text": "Sáng rộng tức thì"},
+                      {"scene_index": 3, "clip_id": "anchor_03", "split_clip_id": None, "visual_start_sec": 0.0, "visual_end_sec": 2.5, "motion_effect": "zoom_out_slow", "start_sec": 5.0, "speech_end_sec": 7.0, "end_sec": 7.5, "slot_dur_sec": 2.5, "text": "Ai ưng mẫu gương gỗ này xem bình luận nhé", "on_screen_text": "Xem bình luận"},
+                  ]
+
+                  gemini = ed.GeminiMultimodalRotator(os.environ["GEMINI_API_KEYS"])
+                  dl = ed.MediaDownloader()
+                  editor = ed.AGAEditor(worker, gemini, dl, page_id, wdir / "out", "standard_1080p")
+
+                  vplan = {"hook_banner_text": "Phòng 10m2 sáng rộng tức thì", "bgm_mood": "lofi_warm_acoustic"}
+                  style_cfg = ed.STYLE_PACKS["cozy_story_pro"]
+                  spec = editor._build_locked_spec(vplan, clips, ts, 7.5, "cozy_story_pro", style_cfg)
+                  out_mp4 = wdir / "out" / "test_v6_capcut.mp4"
+                  editor._render_ffmpeg(spec, clips, vo_wav, wdir / "work_main", out_mp4)
+                  info = ed.ffprobe_media(out_mp4)
+                  assert info["ok"] and info["has_video"] and info["has_audio"], f"MP4 khong hop le: {info}"
+                  assert info["width"] == 1080 and info["height"] == 1920, f"Sai kich thuoc: {info}"
+                  assert abs(info["duration"] - 7.5) <= 0.15, f"Lech thoi luong xfade: {info['duration']} vs 7.5"
+                  print(
+                      f"[TEST 4/6] Live FFmpeg Render Full CapCut-Style (Split + xfade mix_pro + SFX + Karaoke): "
+                      f"PASS ({info['width']}x{info['height']}, {info['duration']:.2f}s)."
+                  )
+
+                  # TEST 5: Kiem chung nhanh 100% chuyen canh trong ca 4 goi xfade & 4 bo mau
+                  for cname, cfilt in ed.COLOR_PRESETS.items():
+                      ed.run_cmd([
+                          "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x886644:s=360x640:r=30:d=0.6",
+                          "-vf", cfilt, "-f", "null", "-"
+                      ])
+                  all_xf = sorted({x for lst in ed.TRANSITION_PACKS.values() for x in lst})
+                  for xf in all_xf:
+                      ed.run_cmd([
+                          "ffmpeg", "-y",
+                          "-f", "lavfi", "-i", "color=c=0x222222:s=360x640:r=30:d=1.0",
+                          "-f", "lavfi", "-i", "color=c=0x888888:s=360x640:r=30:d=1.0",
+                          "-filter_complex", f"[0:v][1:v]xfade=transition={xf}:duration=0.25:offset=0.6[v]",
+                          "-map", "[v]", "-f", "null", "-"
+                      ])
+                  print(f"[TEST 5/6] Xac minh {len(ed.COLOR_PRESETS)} bo loc mau & {len(all_xf)} kieu xfade tren FFmpeg: PASS.")
+
+              # TEST 6: Test luu The ADN thuc te tu AI 2 len D1 va tu xoa du lieu test
+              test_dna_jid = -99998
+              try:
+                  rd = worker.post("/api/v6/video-dna", {
+                      "video_job_id": test_dna_jid,
+                      "page_id": page_id,
+                      "niche_group": lctx["niche_group"],
+                      "content_type": "AFFILIATE",
+                      "actual_hook_text": "__TEST_V6P3__ Phòng trọ nhỏ thử đặt gương vòm",
+                      "render_style_code": "cozy_story_pro",
+                      "transition_pack": "mix_pro",
+                      "color_preset": "cinematic_cozy",
+                      "has_sfx": True,
+                      "has_karaoke_sub": True,
+                      "duration_sec": 7.5,
+                  })
+                  assert rd.get("ok") is True and rd["data"]["render_style_code"] == "cozy_story_pro"
+                  print("[TEST 6/6] Live ghi/doc The ADN tu AI 2 len /api/v6/video-dna: PASS.")
+              finally:
+                  worker.delete(f"/api/v6/video-dna/{test_dna_jid}")
+
+              print("\n=== [TEST GATE v6 PART 3: PASS 6/6 — SAN SANG CHAY THU AGA 1!] ===")
+          finally:
+              worker.session.close()
+          EOF_V6P3
