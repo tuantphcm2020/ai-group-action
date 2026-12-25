@@ -1,0 +1,213 @@
+name: "AGA v6 (Part 1) - Test Gate Nen Mong & Lich Dong"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test_gate_v6_part1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Setup Python 3.11"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: "Install requests"
+        run: python -m pip install --no-cache-dir --timeout 30 requests
+
+      - name: "Run 10-Point Live Test Gate (v6 Part 1)"
+        env:
+          AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
+          AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - << 'EOF_V6P1'
+          import ast
+          import os
+          import pathlib
+          import py_compile
+          import requests
+
+          base = os.environ["AGA_WORKER_URL"].strip().rstrip("/")
+          secret = os.environ["AGA_AUTH_SECRET"].strip()
+          page_id = os.environ["META_PAGE_ID"].strip()
+          headers = {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
+
+          # TEST 1: Kiem tra cu phap & URL sach cho aga_publisher.py + aga_brain.py
+          for pf in ("scripts/aga_publisher.py", "scripts/aga_brain.py"):
+              src = pathlib.Path(pf).read_text(encoding="utf-8")
+              assert ("](" + "http") not in src, f"{pf} bi dinh link Markdown!"
+              ast.parse(src)
+              py_compile.compile(pf, doraise=True)
+          pub_src = pathlib.Path("scripts/aga_publisher.py").read_text(encoding="utf-8")
+          assert "ĐÃ ĐĂNG REELS THÀNH CÔNG" in pub_src, "aga_publisher.py chua co thong bao Telegram!"
+          print("[TEST 1/10] Kiem tra cu phap aga_publisher.py + aga_brain.py & thong bao Telegram: PASS.")
+
+          # TEST 2: Kiem tra /health Worker v3.0.0-v6p1
+          r = requests.get(f"{base}/health", timeout=25)
+          r.raise_for_status()
+          h = r.json()
+          assert h.get("ok") is True
+          assert str(h.get("version", "")).startswith("3.0.0-v6"), f"Worker chua Deploy ban v6! Dang la: {h.get('version')}"
+          assert h.get("v5_tables_ready") is True
+          assert h.get("v6_tables_ready") is True, "Chua tao du 5 bang v6 tren Cloudflare D1!"
+          assert h.get("gh_dispatch_configured") is True, "Thieu GH_DISPATCH_TOKEN hoac GH_REPO tren Worker!"
+          print(f"[TEST 2/10] Worker /health ({h.get('version')}) + D1 v5/v6 + GH Token: PASS.")
+
+          # TEST 3: Khoa cung Auto-Bridge (cam link Reels chui vao shopee_url)
+          fake_reels_url = "https" + "://" + ".".join(("www", "facebook", "com")) + "/reel/999999999"
+          rb = requests.post(
+              f"{base}/api/briefs",
+              headers=headers,
+              json={
+                  "source_platform": "TG_ANCHOR",
+                  "content_type": "KEO_FOLLOW",
+                  "product_name": "__TEST_V6_AUTOBRIDGE_GUARD__",
+                  "shopee_item_id": "test_v6_guard_999",
+                  "shopee_url": fake_reels_url,
+                  "status": "RAW",
+              },
+              timeout=25,
+          )
+          rb.raise_for_status()
+          test_brief_id = (rb.json().get("inserted_ids") or [None])[0]
+          assert test_brief_id is not None
+          try:
+              chk_b = requests.get(f"{base}/api/briefs", params={"status": "RAW", "limit": 50}, headers=headers, timeout=25).json()
+              found_b = next((x for x in (chk_b.get("data") or []) if int(x["id"]) == int(test_brief_id)), None)
+              assert found_b is not None
+              assert not found_b.get("shopee_url"), f"LOI: Link Reels van lot vao shopee_url: {found_b.get('shopee_url')}"
+              print("[TEST 3/10] Rao chan cung Auto-Bridge (tu xoa link Reels khoi shopee_url): PASS.")
+          finally:
+              requests.delete(f"{base}/api/briefs/{test_brief_id}", headers=headers, timeout=20)
+
+          # TEST 4: Doc & xac nhan cau hinh v6 (che do an toan dynamic_schedule_enabled = 0)
+          rc = requests.get(f"{base}/api/v6/config", params={"page_id": page_id}, headers=headers, timeout=25)
+          rc.raise_for_status()
+          cfg = rc.json().get("data")
+          assert cfg is not None, f"Khong tim thay dong aga_page_v6_config cho page_id={page_id}"
+          assert int(cfg.get("dynamic_schedule_enabled", -1)) == 0, "dynamic_schedule_enabled nen de 0 cho toi Phan 4!"
+          print(f"[TEST 4/10] Cau hinh v6 Page {page_id} (gio: {cfg.get('preferred_post_hours_json')}, dynamic=0): PASS.")
+
+          # TEST 5: CRUD The ADN video (/api/v6/video-dna)
+          test_job_id = -99999
+          try:
+              rd = requests.post(
+                  f"{base}/api/v6/video-dna",
+                  headers=headers,
+                  json={
+                      "video_job_id": test_job_id,
+                      "page_id": page_id,
+                      "content_type": "AFFILIATE",
+                      "actual_hook_text": "Phòng 10m2 thử đặt gương vòm",
+                      "render_style_code": "capcut_sfx_v6",
+                      "has_sfx": True,
+                      "has_karaoke_sub": True,
+                      "duration_sec": 15.5,
+                  },
+                  timeout=25,
+              )
+              rd.raise_for_status()
+              rp = requests.patch(f"{base}/api/v6/video-dna/{test_job_id}", headers=headers, json={"published_hour_vn": 11}, timeout=25)
+              rp.raise_for_status()
+              assert int(rp.json()["data"]["published_hour_vn"]) == 11
+              print("[TEST 5/10] CRUD & Patch The ADN video (/api/v6/video-dna): PASS.")
+          finally:
+              requests.delete(f"{base}/api/v6/video-dna/{test_job_id}", headers=headers, timeout=20)
+
+          # TEST 6: Kho cau hoi khach/doi thu + chong trung lap + mark-used (/api/v6/questions)
+          q_id = None
+          try:
+              q_payload = {
+                  "page_id": page_id,
+                  "source_type": "COMPETITOR_COMMENT",
+                  "question_text": "__TEST_V6__ Gương dán tường vôi có bị rơi không shop?",
+                  "pain_point_tag": "DO_BEN",
+                  "engagement_likes": 15,
+              }
+              rq1 = requests.post(f"{base}/api/v6/questions", headers=headers, json=q_payload, timeout=25)
+              rq1.raise_for_status()
+              q_id = rq1.json()["data"][0]["id"]
+              rq2 = requests.post(f"{base}/api/v6/questions", headers=headers, json=q_payload, timeout=25)
+              rq2.raise_for_status()
+              assert rq2.json()["data"][0]["id"] == q_id, "Chong trung lap cau hoi that bai!"
+              ru = requests.post(f"{base}/api/v6/questions/{q_id}/mark-used", headers=headers, json={}, timeout=25)
+              ru.raise_for_status()
+              assert int(ru.json()["data"]["used_count"]) >= 1
+              print("[TEST 6/10] Kho cau hoi & chong trung lap (/api/v6/questions): PASS.")
+          finally:
+              if q_id:
+                  requests.delete(f"{base}/api/v6/questions/{q_id}", headers=headers, timeout=20)
+
+          # TEST 7: Thu vien Hook viral (/api/v6/viral-hooks)
+          vh_id = None
+          try:
+              rvh = requests.post(
+                  f"{base}/api/v6/viral-hooks",
+                  headers=headers,
+                  json={
+                      "hook_text": "__TEST_V6__ Đừng mua gương toàn thân trước khi xem mẹo này",
+                      "hook_formula": "CANH_BAO_NGUOC",
+                      "views_count": 120000,
+                      "viral_score": 9.1,
+                  },
+                  timeout=25,
+              )
+              rvh.raise_for_status()
+              vh_id = rvh.json()["data"][0]["id"]
+              print("[TEST 7/10] Thu vien Hook viral (/api/v6/viral-hooks): PASS.")
+          finally:
+              if vh_id:
+                  requests.delete(f"{base}/api/v6/viral-hooks/{vh_id}", headers=headers, timeout=20)
+
+          # TEST 8: So thi nghiem A/B tuan (/api/v6/experiments)
+          exp_id = None
+          try:
+              rex = requests.post(
+                  f"{base}/api/v6/experiments",
+                  headers=headers,
+                  json={
+                      "page_id": page_id,
+                      "variable_name": "HOOK_STYLE",
+                      "hypothesis": "__TEST_V6__ Hook hoi nguoc keo giu chan 3s tot hon",
+                      "control_value": "Mo dau binh thuong",
+                      "variant_value": "Mo dau canh bao nguoc",
+                      "set_as_active": False,
+                  },
+                  timeout=25,
+              )
+              rex.raise_for_status()
+              exp_id = rex.json()["id"]
+              rexp = requests.patch(f"{base}/api/v6/experiments/{exp_id}", headers=headers, json={"status": "CLOSED", "winner_value": "Mo dau canh bao nguoc"}, timeout=25)
+              rexp.raise_for_status()
+              assert rexp.json()["data"]["status"] == "CLOSED"
+              print("[TEST 8/10] So thi nghiem A/B 1 bien so/tuan (/api/v6/experiments): PASS.")
+          finally:
+              if exp_id:
+                  requests.delete(f"{base}/api/v6/experiments/{exp_id}", headers=headers, timeout=20)
+
+          # TEST 9: API phan tich Top 3 Thang - 3 Thua + Series + Gio dang (/api/v6/top-bottom)
+          rtb = requests.get(f"{base}/api/v6/top-bottom", params={"page_id": page_id, "days": 30}, headers=headers, timeout=25)
+          rtb.raise_for_status()
+          tb = rtb.json()
+          assert tb.get("ok") is True and isinstance(tb.get("top_winners"), list) and isinstance(tb.get("bottom_losers"), list)
+          print(f"[TEST 9/10] API Top 3 Thang/Thua + Series + Gio dang (so video: {tb.get('total_unique_videos')}): PASS.")
+
+          # TEST 10: Kiem tra quyen Cloudflare Worker goi GitHub Actions bang GH_DISPATCH_TOKEN
+          rgh = requests.post(
+              f"{base}/api/v6/dispatch/test",
+              headers=headers,
+              json={"workflow_file": "aga_daily_pipeline.yml", "trigger_dry_run": False},
+              timeout=25,
+          )
+          rgh.raise_for_status()
+          gh = rgh.json()
+          assert gh.get("ok") is True and gh.get("workflow_state") == "active", f"Loi ket noi GitHub Dispatch: {gh}"
+          print(f"[TEST 10/10] Cloudflare -> GitHub Dispatch Token ({gh.get('workflow_name')} | state={gh.get('workflow_state')}): PASS.")
+          print("\n=== [TEST GATE v6 PART 1: PASS 10/10 — SAN SANG SANG PHAN 2!] ===")
+          EOF_V6P1
