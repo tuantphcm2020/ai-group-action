@@ -1,0 +1,95 @@
+name: "AGA v6 (Part 2) - Test Gate AI 4 Playbook & Viral Hook"
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test_gate_v6_part2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Setup Python 3.11"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: "Install requests"
+        run: python -m pip install --no-cache-dir --timeout 30 requests
+
+      - name: "Run 5-Point Live Test Gate (v6 Part 2)"
+        env:
+          AGA_WORKER_URL: ${{ secrets.AGA_WORKER_URL }}
+          AGA_AUTH_SECRET: ${{ secrets.AGA_AUTH_SECRET }}
+          META_PAGE_ID: ${{ secrets.META_PAGE_ID }}
+          PYTHONUNBUFFERED: "1"
+        run: |
+          python3 - << 'EOF_V6P2'
+          import ast
+          import os
+          import pathlib
+          import py_compile
+          import sys
+
+          sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
+
+          # TEST 1: Kiem tra cu phap & URL sach
+          src = pathlib.Path("scripts/aga_moment_curator.py").read_text(encoding="utf-8")
+          assert ("](" + "http") not in src, "aga_moment_curator.py bi dinh link Markdown!"
+          ast.parse(src)
+          py_compile.compile("scripts/aga_moment_curator.py", doraise=True)
+          print("[TEST 1/5] AST, py_compile & URL sach cho scripts/aga_moment_curator.py: PASS.")
+
+          # TEST 2: Live import & kiem tra ham v6
+          import aga_moment_curator as mc
+          assert hasattr(mc, "fetch_ai4_learning_context")
+          assert hasattr(mc, "save_viral_hook_if_worthy")
+          print("[TEST 2/5] Live import & xac nhan 2 ham v6 (Playbook + Viral Hook): PASS.")
+
+          # TEST 3: Tai truc tiep ngu canh tu hoc AI 4 tu D1 that
+          worker = mc.WorkerClient(os.environ["AGA_WORKER_URL"], os.environ["AGA_AUTH_SECRET"])
+          try:
+              lctx = mc.fetch_ai4_learning_context(worker, page_id=os.environ.get("META_PAGE_ID", ""))
+              assert lctx["niche_group"]
+              assert isinstance(lctx["playbook_rules"], list)
+              print(
+                  f"[TEST 3/5] Live doc Playbook AI4 ({len(lctx['playbook_rules'])} luat) & "
+                  f"Top Win/Loss (niche={lctx['niche_group']}): PASS."
+              )
+
+              # TEST 4: Luu thu 1 cong thuc Viral Hook qua ham save_viral_hook_if_worthy & tu don dep
+              fake_ai = {
+                  "viral_hook": {
+                      "worthy": True,
+                      "hook_text": "__TEST_V6P2__ Góc phòng 8m2 bừng sáng chỉ nhờ đổi vị trí gương",
+                      "hook_visual_pattern": "Tay đặt gương dựa tường tạo chiều sâu phản chiếu cửa sổ",
+                      "hook_formula": "CON_SO_DIEN_TICH",
+                      "story_structure": "Góc tối chật -> Đặt gương -> Phản sáng -> Toàn cảnh gọn",
+                      "viral_score": 8.9,
+                  }
+              }
+              fake_cand = {
+                  "platform": "REELS",
+                  "video_url": "https" + "://" + ".".join(("www", "facebook", "com")) + "/reel/1234567890/",
+                  "views_count": 50000,
+              }
+              saved = mc.save_viral_hook_if_worthy(worker, fake_ai, fake_cand, "DECOR", 8.8, niche_group=lctx["niche_group"])
+              assert saved and saved.get("id"), "Luu Viral Hook thu nghiem that bai!"
+              vh_id = saved["id"]
+              try:
+                  chk = worker.get("/api/v6/viral-hooks", params={"niche_group": lctx["niche_group"], "limit": 20})
+                  assert any(int(x["id"]) == int(vh_id) for x in (chk.get("data") or []))
+                  print(f"[TEST 4/5] Live luu & truy van Swipe File Viral Hook (#{vh_id}): PASS.")
+              finally:
+                  worker.delete(f"/api/v6/viral-hooks/{vh_id}")
+
+              # TEST 5: Xac nhan khong luu khi worthy=false
+              skip_res = mc.save_viral_hook_if_worthy(worker, {"viral_hook": {"worthy": False, "hook_text": "abc"}}, fake_cand, "DECOR", 8.5)
+              assert skip_res is None
+              print("[TEST 5/5] Bo loc bo qua video khong co Hook dat chuan (worthy=false): PASS.")
+              print("\n=== [TEST GATE v6 PART 2 (CLOUD): PASS 5/5!] ===")
+          finally:
+              worker.session.close()
+          EOF_V6P2
